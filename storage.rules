@@ -1,0 +1,15 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny all reads and writes by default until your storage paths are defined.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Example: user-owned uploads
+    // match /uploads/{userId}/{allPaths=**} {
+    //   allow read, write: if request.auth != null && request.auth.uid == userId;
+    // }
+  }
+}

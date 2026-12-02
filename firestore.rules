@@ -1,0 +1,15 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Deny all reads and writes by default until your data model is defined.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Example: user-owned profiles
+    // match /users/{userId} {
+    //   allow read, write: if request.auth != null && request.auth.uid == userId;
+    // }
+  }
+}

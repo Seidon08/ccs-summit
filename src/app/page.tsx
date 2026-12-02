@@ -1,69 +1,50 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+import { StackStatus } from "@/components/StackStatus";
 
-export default function Home() {
+export default function HomePage() {
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>
-            To get started, edit the{" "}
-            <code className={styles.code}>page.tsx</code> file.
-          </h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="page-shell">
+      <header className="hero">
+        <p className="eyebrow">CCS-SUMMIT Hackathon</p>
+        <h1>Project Backbone Ready.</h1>
+        <p className="lead">
+          Next.js App Router, Firebase Web SDK, Vercel config, and PWA manifest
+          are wired up so you can start building as soon as your hackathon idea
+          locks in.
+        </p>
+      </header>
+
+      <StackStatus />
+
+      <section className="next-steps" aria-labelledby="setup-heading">
+        <div className="section-header">
+          <h2 id="setup-heading">Finish Connecting</h2>
+          <span className="mono-caption">README.md</span>
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+
+        <ol className="steps-list">
+          <li>
+            <span>
+              <strong>Firebase keys:</strong> Copy <code>.env.example</code> to{" "}
+              <code>.env.local</code> and paste your <code>CCS-SUMMIT</code> web
+              app config from the Firebase Console.
+            </span>
+          </li>
+          <li>
+            <span>
+              <strong>Vercel deploy:</strong> Import{" "}
+              <code>Seidon08/ccs-summit</code> in Vercel and add the same{" "}
+              <code>NEXT_PUBLIC_FIREBASE_*</code> environment variables.
+            </span>
+          </li>
+          <li>
+            <span>
+              <strong>Start building:</strong> Replace{" "}
+              <code>src/app/page.tsx</code> with your hackathon product when
+              ready.
+            </span>
+          </li>
+        </ol>
+      </section>
+    </main>
   );
 }

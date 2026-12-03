@@ -568,20 +568,27 @@ export async function POST(request: Request) {
     );
 
     for (const award of Object.values(nextState.baselineAwards)) {
+      const reporterName = nextReporters[award.studentUid]?.studentName ?? "Campus Contributor";
       tx.set(adminDb.collection("pointAwards").doc(award.id), {
         ...award,
+        studentName: reporterName,
         issueTitle,
         locationLabel: issueLocationLabel,
         updatedAt: FieldValue.serverTimestamp(),
+        updatedAtMs: nowMs,
       });
     }
 
     if (nextState.bonusAward) {
+      const bonusName =
+        nextReporters[nextState.bonusAward.studentUid]?.studentName ?? "Campus Contributor";
       tx.set(adminDb.collection("pointAwards").doc(nextState.bonusAward.id), {
         ...nextState.bonusAward,
+        studentName: bonusName,
         issueTitle,
         locationLabel: issueLocationLabel,
         updatedAt: FieldValue.serverTimestamp(),
+        updatedAtMs: nowMs,
       });
     }
 
@@ -597,12 +604,30 @@ export async function POST(request: Request) {
       const nextBaseline = Math.max(0, currentBaseline + delta.baselineDelta);
       const nextBonus = Math.max(0, currentBonus + delta.bonusDelta);
       const nextTotal = nextBaseline + nextBonus;
+      const displayName =
+        typeof existingUser.name === "string" && existingUser.name.trim()
+          ? existingUser.name.trim()
+          : (nextReporters[delta.studentUid]?.studentName ?? "Campus Contributor");
 
       tx.update(adminDb.collection("users").doc(delta.studentUid), {
         baselinePoints: nextBaseline,
         bonusPoints: nextBonus,
         totalPoints: nextTotal,
       });
+
+      tx.set(
+        adminDb.collection("leaderboard").doc(delta.studentUid),
+        {
+          uid: delta.studentUid,
+          name: displayName,
+          baselinePoints: nextBaseline,
+          bonusPoints: nextBonus,
+          totalPoints: nextTotal,
+          updatedAt: FieldValue.serverTimestamp(),
+          updatedAtMs: nowMs,
+        },
+        { merge: true },
+      );
     }
 
     return {

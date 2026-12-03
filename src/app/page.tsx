@@ -1,5 +1,5 @@
-import { StudentPortal } from "@/components/StudentPortal";
+import { HarborApp } from "@/components/HarborApp";
 
 export default function HomePage() {
-  return <StudentPortal />;
+  return <HarborApp initialPage="Dashboard" />;
 }

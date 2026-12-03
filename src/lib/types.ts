@@ -31,6 +31,8 @@ export interface AiReviewSummary {
   reviewedAtMs: number;
 }
 
+export type ReportIcon = "bottle" | "faucet" | "lamp" | "chair";
+
 export interface FacilityReport {
   id: string;
   studentUid: string;
@@ -38,6 +40,8 @@ export interface FacilityReport {
   studentId: string;
   studentCourseProgram: string;
   studentYearLevel: string;
+  title: string;
+  icon: ReportIcon;
   building: string;
   roomArea: string;
   locationKey: string;
@@ -101,6 +105,7 @@ export interface PointAwardDoc {
   locationLabel: string;
   reportId: string;
   studentUid: string;
+  studentName?: string;
   points: number;
   intensityLevel: IntensityLevel;
   updatedAtMs: number;
@@ -118,11 +123,55 @@ export interface StudentNotice {
   reason: string;
 }
 
+export interface LeaderboardEntry {
+  uid: string;
+  name: string;
+  baselinePoints: number;
+  bonusPoints: number;
+  totalPoints: number;
+  updatedAtMs: number;
+}
+
+export interface SemesterWinner {
+  uid: string;
+  name: string;
+  points: number;
+}
+
+export interface SemesterDoc {
+  id: string;
+  name: string;
+  /** YYYY-MM-DD (inclusive start in Asia/Manila) */
+  start: string;
+  /** YYYY-MM-DD (inclusive end in Asia/Manila) */
+  end: string;
+  winners?: SemesterWinner[];
+}
+
 export interface ReportDraft {
+  title: string;
   building: string;
   roomArea: string;
   observedAtLocal: string;
   description: string;
+}
+
+export function inferReportIcon(
+  title: string,
+  description: string,
+  location: string,
+): ReportIcon {
+  const haystack = `${title} ${description} ${location}`.toLowerCase();
+  if (/(faucet|sink|water|leak|pipe|toilet|restroom|cr\b|drain|flood|urinal)/.test(haystack)) {
+    return "faucet";
+  }
+  if (/(light|lamp|bulb|flicker|wire|outlet|power|electric|fan|aircon|ac\b|projector)/.test(haystack)) {
+    return "lamp";
+  }
+  if (/(chair|desk|table|bench|door|window|lock|board|seat|furniture|cabinet)/.test(haystack)) {
+    return "chair";
+  }
+  return "bottle";
 }
 
 const STUDENT_EMAIL_DOMAIN = "students.ccs-summit.local";

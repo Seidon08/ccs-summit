@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test src/lib/scoring.test.ts src/lib/location.test.ts"
+    "test": "node --test src/lib/scoring.test.ts src/lib/location.test.ts src/lib/semesters.test.ts"
   },
   "dependencies": {
     "@vercel/blob": "^2.9.0",

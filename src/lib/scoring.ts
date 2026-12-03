@@ -1,5 +1,7 @@
 export type IntensityLevel = 1 | 2 | 3 | 4 | 5;
 
+export type IntensityIcon = "pencil" | "notebook" | "board" | "classroom" | "school";
+
 export interface IntensityDefinition {
   level: IntensityLevel;
   severity: string;
@@ -8,6 +10,7 @@ export interface IntensityDefinition {
   guidance: string;
   baselinePoints: number;
   firstReporterBonus: number;
+  icon: IntensityIcon;
 }
 
 export const FIRST_REPORTER_BONUS_RATE = 0.2;
@@ -21,6 +24,7 @@ export const INTENSITY_RUBRIC: readonly IntensityDefinition[] = [
     guidance: "Minor inconvenience affecting a small number of students.",
     baselinePoints: 5,
     firstReporterBonus: 1,
+    icon: "pencil",
   },
   {
     level: 2,
@@ -30,6 +34,7 @@ export const INTENSITY_RUBRIC: readonly IntensityDefinition[] = [
     guidance: "Noticeable facility issue that affects students' daily activities.",
     baselinePoints: 10,
     firstReporterBonus: 2,
+    icon: "notebook",
   },
   {
     level: 3,
@@ -39,6 +44,7 @@ export const INTENSITY_RUBRIC: readonly IntensityDefinition[] = [
     guidance: "Major problem disrupting classes or shared facilities.",
     baselinePoints: 20,
     firstReporterBonus: 4,
+    icon: "board",
   },
   {
     level: 4,
@@ -48,6 +54,7 @@ export const INTENSITY_RUBRIC: readonly IntensityDefinition[] = [
     guidance: "Serious issue affecting multiple classrooms or school services.",
     baselinePoints: 30,
     firstReporterBonus: 6,
+    icon: "classroom",
   },
   {
     level: 5,
@@ -58,6 +65,7 @@ export const INTENSITY_RUBRIC: readonly IntensityDefinition[] = [
       "Critical issue affecting the wider school community and requiring urgent attention.",
     baselinePoints: 50,
     firstReporterBonus: 10,
+    icon: "school",
   },
 ] as const;
 

@@ -12,7 +12,7 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
-    // User profiles (students & admins)
+    // User profiles (students & admins) — private to owner + admin
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
 
@@ -27,6 +27,23 @@ service cloud.firestore {
       // Only admins can update roles or point balances
       allow update: if isAdmin();
       allow delete: if false;
+    }
+
+    // Public-safe contributor names & totals for the campus leaderboard
+    match /leaderboard/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.baselinePoints == 0
+        && request.resource.data.bonusPoints == 0
+        && request.resource.data.totalPoints == 0;
+      allow update, delete: if isAdmin();
+    }
+
+    // Semester calendar & Hall of Fame winners
+    match /semesters/{semesterId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
     }
 
     // Student facility reports
@@ -50,15 +67,13 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // Separate baseline and first-reporter bonus point awards
+    // Separate baseline and first-reporter bonus point awards (readable by signed-in users for live semester standings)
     match /pointAwards/{awardId} {
-      allow read: if isSignedIn() && (
-        resource.data.studentUid == request.auth.uid || isAdmin()
-      );
+      allow read: if isSignedIn();
       allow create, update, delete: if isAdmin();
     }
 
-    // Brief rejection notices shown to students after an invalid report is deleted
+    // Brief rejection/revocation notices shown to students after an invalid report is deleted
     match /studentNotices/{noticeId} {
       allow read: if isSignedIn() && (
         resource.data.studentUid == request.auth.uid || isAdmin()

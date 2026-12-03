@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import { AdminPortal } from "@/components/AdminPortal";
+import { HarborApp } from "@/components/HarborApp";
 
 export const metadata: Metadata = {
-  title: "Admin Review Queue — CCS-SUMMIT",
+  title: "Admin Review — CCS-SUMMIT Campus Harbor",
   description:
-    "Validate student facility reports, link issues, assign intensity levels, and manage campus priorities.",
+    "Review campus facility reports, manage issues, schedule semesters, and audit or revoke AI-approved points.",
 };
 
 export default function AdminPage() {
-  return <AdminPortal />;
+  return <HarborApp initialPage="Admin review" />;
 }

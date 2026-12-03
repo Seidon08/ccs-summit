@@ -17,7 +17,6 @@ import {
   query,
   runTransaction,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -36,6 +35,12 @@ import {
   type IntensityLevel,
 } from "./scoring";
 import {
+  computeSemesterWinners,
+  findEndedUnarchivedSemesters,
+  validateNewSemester,
+} from "./semesters";
+import {
+  inferReportIcon,
   normalizeStudentId,
   resolveLoginIdentifierToEmail,
   studentIdToAuthEmail,
@@ -44,7 +49,11 @@ import {
   type FacilityIssue,
   type FacilityReport,
   type IssueStatus,
+  type LeaderboardEntry,
   type PointAwardDoc,
+  type ReportIcon,
+  type SemesterDoc,
+  type SemesterWinner,
   type StudentNotice,
   type UserProfile,
 } from "./types";
@@ -179,7 +188,18 @@ export async function signUpStudent(input: StudentSignUpInput): Promise<UserProf
     createdAtMs: nowMs,
   };
 
-  await setDoc(doc(db, "users", credential.user.uid), profileData);
+  const batch = writeBatch(db);
+  batch.set(doc(db, "users", credential.user.uid), profileData);
+  batch.set(doc(db, "leaderboard", credential.user.uid), {
+    uid: credential.user.uid,
+    name,
+    baselinePoints: 0,
+    bonusPoints: 0,
+    totalPoints: 0,
+    updatedAt: serverTimestamp(),
+    updatedAtMs: nowMs,
+  });
+  await batch.commit();
 
   return {
     uid: credential.user.uid,
@@ -253,6 +273,7 @@ export function subscribeUserProfile(
 
 export interface SubmitReportInput {
   student: UserProfile;
+  title?: string;
   building: string;
   roomArea: string;
   description: string;
@@ -273,6 +294,8 @@ export async function submitFacilityReport(
   const building = input.building.trim();
   const roomArea = input.roomArea.trim();
   const description = input.description.trim();
+  const rawTitle = input.title?.trim() ?? "";
+  const title = rawTitle || description.slice(0, 60) || `${building} issue`;
 
   if (!building || !roomArea) {
     throw new Error("Please enter both the building and room/area.");
@@ -317,6 +340,7 @@ export async function submitFacilityReport(
   const mediaUrl = blob.url;
   const locationKey = buildLocationKey(building, roomArea);
   const locationLabel = formatLocationLabel(building, roomArea);
+  const icon = inferReportIcon(title, description, locationLabel);
 
   try {
     const docRef = await addDoc(collection(db, "reports"), {
@@ -325,6 +349,8 @@ export async function submitFacilityReport(
       studentId: input.student.studentId,
       studentCourseProgram: input.student.courseProgram,
       studentYearLevel: input.student.yearLevel,
+      title,
+      icon,
       building,
       roomArea,
       locationKey,
@@ -411,8 +437,29 @@ function parseAiReview(value: unknown): AiReviewSummary | null {
   };
 }
 
+function parseReportIcon(
+  value: unknown,
+  title: string,
+  description: string,
+  location: string,
+): ReportIcon {
+  if (value === "faucet" || value === "lamp" || value === "chair" || value === "bottle") {
+    return value;
+  }
+  return inferReportIcon(title, description, location);
+}
+
 function parseReportDoc(id: string, data: Record<string, unknown>): FacilityReport {
   const intensityRaw = Number(data.intensityLevel);
+  const locationLabel = String(data.locationLabel ?? "");
+  const description = String(data.description ?? "");
+  const title =
+    typeof data.title === "string" && data.title.trim()
+      ? data.title.trim()
+      : typeof data.issueTitle === "string" && data.issueTitle.trim()
+        ? data.issueTitle.trim()
+        : description.slice(0, 56) || locationLabel || "Facility report";
+
   return {
     id,
     studentUid: String(data.studentUid ?? ""),
@@ -420,11 +467,13 @@ function parseReportDoc(id: string, data: Record<string, unknown>): FacilityRepo
     studentId: String(data.studentId ?? ""),
     studentCourseProgram: String(data.studentCourseProgram ?? ""),
     studentYearLevel: String(data.studentYearLevel ?? ""),
+    title,
+    icon: parseReportIcon(data.icon, title, description, locationLabel),
     building: String(data.building ?? ""),
     roomArea: String(data.roomArea ?? ""),
     locationKey: String(data.locationKey ?? ""),
-    locationLabel: String(data.locationLabel ?? ""),
-    description: String(data.description ?? ""),
+    locationLabel,
+    description,
     observedAtIso: String(data.observedAtIso ?? ""),
     observedAtMs: timestampToMs(data.observedAtMs, 0),
     submittedAtMs: timestampToMs(data.submittedAt, timestampToMs(data.submittedAtClientMs, 0)),
@@ -493,9 +542,13 @@ function parseAwardDoc(id: string, data: Record<string, unknown>): PointAwardDoc
     locationLabel: String(data.locationLabel ?? ""),
     reportId: String(data.reportId ?? ""),
     studentUid: String(data.studentUid ?? ""),
+    studentName:
+      typeof data.studentName === "string" && data.studentName.trim()
+        ? data.studentName.trim()
+        : undefined,
     points: typeof data.points === "number" ? data.points : 0,
     intensityLevel: isValidIntensityLevel(intensityRaw) ? intensityRaw : 1,
-    updatedAtMs: timestampToMs(data.updatedAt, 0),
+    updatedAtMs: timestampToMs(data.updatedAt ?? data.updatedAtMs, 0),
   };
 }
 
@@ -855,25 +908,32 @@ export async function approveReportTransaction(
 
     // 3. Upsert separate baseline point awards
     for (const award of Object.values(nextState.baselineAwards)) {
+      const reporterName = nextReporters[award.studentUid]?.studentName ?? "Campus Contributor";
       tx.set(doc(db, "pointAwards", award.id), {
         ...award,
+        studentName: reporterName,
         issueTitle,
         locationLabel: issueLocationLabel,
         updatedAt: serverTimestamp(),
+        updatedAtMs: nowMs,
       });
     }
 
     // 4. Upsert single first-reporter bonus award (transfers automatically when winner changes)
     if (nextState.bonusAward) {
+      const bonusName =
+        nextReporters[nextState.bonusAward.studentUid]?.studentName ?? "Campus Contributor";
       tx.set(doc(db, "pointAwards", nextState.bonusAward.id), {
         ...nextState.bonusAward,
+        studentName: bonusName,
         issueTitle,
         locationLabel: issueLocationLabel,
         updatedAt: serverTimestamp(),
+        updatedAtMs: nowMs,
       });
     }
 
-    // 5. Apply exact balance deltas to affected student profiles
+    // 5. Apply exact balance deltas to affected student profiles and public leaderboard entries
     for (const delta of deltas) {
       const existingUser = userSnaps.get(delta.studentUid);
       if (!existingUser) continue;
@@ -886,12 +946,30 @@ export async function approveReportTransaction(
       const nextBaseline = Math.max(0, currentBaseline + delta.baselineDelta);
       const nextBonus = Math.max(0, currentBonus + delta.bonusDelta);
       const nextTotal = nextBaseline + nextBonus;
+      const displayName =
+        typeof existingUser.name === "string" && existingUser.name.trim()
+          ? existingUser.name.trim()
+          : (nextReporters[delta.studentUid]?.studentName ?? "Campus Contributor");
 
       tx.update(doc(db, "users", delta.studentUid), {
         baselinePoints: nextBaseline,
         bonusPoints: nextBonus,
         totalPoints: nextTotal,
       });
+
+      tx.set(
+        doc(db, "leaderboard", delta.studentUid),
+        {
+          uid: delta.studentUid,
+          name: displayName,
+          baselinePoints: nextBaseline,
+          bonusPoints: nextBonus,
+          totalPoints: nextTotal,
+          updatedAt: serverTimestamp(),
+          updatedAtMs: nowMs,
+        },
+        { merge: true },
+      );
     }
 
     return {
@@ -1148,7 +1226,8 @@ export async function revokeApprovedReportAndCleanup(input: {
       }
     }
 
-    // 5. Apply exact balance deltas to all affected users
+    // 5. Apply exact balance deltas to all affected users and leaderboard entries
+    const revokeNowMs = Date.now();
     for (const delta of deltas) {
       const existingUser = userSnaps.get(delta.studentUid);
       if (!existingUser) continue;
@@ -1161,12 +1240,30 @@ export async function revokeApprovedReportAndCleanup(input: {
       const nextBaseline = Math.max(0, currentBaseline + delta.baselineDelta);
       const nextBonus = Math.max(0, currentBonus + delta.bonusDelta);
       const nextTotal = nextBaseline + nextBonus;
+      const displayName =
+        typeof existingUser.name === "string" && existingUser.name.trim()
+          ? existingUser.name.trim()
+          : "Campus Contributor";
 
       tx.update(doc(db, "users", delta.studentUid), {
         baselinePoints: nextBaseline,
         bonusPoints: nextBonus,
         totalPoints: nextTotal,
       });
+
+      tx.set(
+        doc(db, "leaderboard", delta.studentUid),
+        {
+          uid: delta.studentUid,
+          name: displayName,
+          baselinePoints: nextBaseline,
+          bonusPoints: nextBonus,
+          totalPoints: nextTotal,
+          updatedAt: serverTimestamp(),
+          updatedAtMs: revokeNowMs,
+        },
+        { merge: true },
+      );
     }
 
     const revokedDelta = deltas.find((d) => d.studentUid === report.studentUid);
@@ -1224,4 +1321,143 @@ export async function setIssueStatus(
     updatedAt: serverTimestamp(),
     updatedAtMs: Date.now(),
   });
+}
+
+export function subscribeAllAwards(
+  onData: (awards: PointAwardDoc[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const db = getFirebaseDb();
+  if (!db) {
+    onData([]);
+    return () => {};
+  }
+
+  return onSnapshot(
+    collection(db, "pointAwards"),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => parseAwardDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+      onData(list);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export function subscribeLeaderboardEntries(
+  onData: (entries: LeaderboardEntry[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const db = getFirebaseDb();
+  if (!db) {
+    onData([]);
+    return () => {};
+  }
+
+  return onSnapshot(
+    collection(db, "leaderboard"),
+    (snap) => {
+      const list: LeaderboardEntry[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          uid: d.id,
+          name:
+            typeof data.name === "string" && data.name.trim()
+              ? data.name.trim()
+              : "Campus Contributor",
+          baselinePoints: typeof data.baselinePoints === "number" ? data.baselinePoints : 0,
+          bonusPoints: typeof data.bonusPoints === "number" ? data.bonusPoints : 0,
+          totalPoints: typeof data.totalPoints === "number" ? data.totalPoints : 0,
+          updatedAtMs: timestampToMs(data.updatedAt ?? data.updatedAtMs, 0),
+        };
+      });
+      onData(list);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+function parseSemesterDoc(id: string, data: Record<string, unknown>): SemesterDoc {
+  const rawWinners = Array.isArray(data.winners) ? data.winners : undefined;
+  const winners: SemesterWinner[] | undefined = rawWinners
+    ? rawWinners
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+        .map((item) => ({
+          uid: String(item.uid ?? item.id ?? ""),
+          name: String(item.name ?? "Campus Contributor"),
+          points: typeof item.points === "number" ? item.points : 0,
+        }))
+        .filter((w) => w.uid)
+    : undefined;
+
+  return {
+    id,
+    name: String(data.name ?? "Semester"),
+    start: String(data.start ?? ""),
+    end: String(data.end ?? ""),
+    winners,
+  };
+}
+
+export function subscribeSemesters(
+  onData: (semesters: SemesterDoc[]) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const db = getFirebaseDb();
+  if (!db) {
+    onData([]);
+    return () => {};
+  }
+
+  return onSnapshot(
+    collection(db, "semesters"),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => parseSemesterDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.start.localeCompare(b.start));
+      onData(list);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+export async function createSemester(
+  input: { name: string; start: string; end: string },
+  existing: readonly SemesterDoc[],
+): Promise<void> {
+  const { db } = requireServices();
+  const validationError = validateNewSemester(existing, input);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  await addDoc(collection(db, "semesters"), {
+    name: input.name.trim(),
+    start: input.start,
+    end: input.end,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function finalizeEndedSemesters(
+  semesters: readonly SemesterDoc[],
+  awards: readonly PointAwardDoc[],
+  entries: readonly LeaderboardEntry[],
+  nowMs = Date.now(),
+): Promise<number> {
+  const { db } = requireServices();
+  const ended = findEndedUnarchivedSemesters(semesters, nowMs);
+  if (ended.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  for (const term of ended) {
+    const winners = computeSemesterWinners(awards, entries, term);
+    batch.update(doc(db, "semesters", term.id), {
+      winners,
+      archivedAt: serverTimestamp(),
+    });
+  }
+  await batch.commit();
+  return ended.length;
 }

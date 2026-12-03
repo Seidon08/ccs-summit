@@ -2,14 +2,71 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Deny all reads and writes by default until your data model is defined.
-    match /{document=**} {
-      allow read, write: if false;
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    // Example: user-owned profiles
-    // match /users/{userId} {
-    //   allow read, write: if request.auth != null && request.auth.uid == userId;
-    // }
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // User profiles (students & admins)
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Students can create their own profile with student role and 0 starting points
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'student'
+        && request.resource.data.baselinePoints == 0
+        && request.resource.data.bonusPoints == 0
+        && request.resource.data.totalPoints == 0;
+
+      // Only admins can update roles or point balances
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Student facility reports
+    match /reports/{reportId} {
+      allow read: if isSignedIn() && (
+        resource.data.studentUid == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isSignedIn()
+        && request.resource.data.studentUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.issueId == null
+        && request.resource.data.intensityLevel == null;
+
+      allow update, delete: if isAdmin();
+    }
+
+    // Validated campus issues (underlying facility problems)
+    match /issues/{issueId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Separate baseline and first-reporter bonus point awards
+    match /pointAwards/{awardId} {
+      allow read: if isSignedIn() && (
+        resource.data.studentUid == request.auth.uid || isAdmin()
+      );
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Brief rejection notices shown to students after an invalid report is deleted
+    match /studentNotices/{noticeId} {
+      allow read: if isSignedIn() && (
+        resource.data.studentUid == request.auth.uid || isAdmin()
+      );
+      allow create, update: if isAdmin();
+      allow delete: if isSignedIn() && (
+        resource.data.studentUid == request.auth.uid || isAdmin()
+      );
+    }
   }
 }

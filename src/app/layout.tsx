@@ -1,24 +1,28 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Plus_Jakarta_Sans, Silkscreen } from "next/font/google";
+import { AuthProvider } from "@/components/AuthProvider";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const pixelFont = Silkscreen({
+  weight: ["400", "700"],
+  variable: "--font-pixel",
   subsets: ["latin"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const sansFont = Plus_Jakarta_Sans({
+  variable: "--font-sans",
   subsets: ["latin"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "CCS-SUMMIT — Hackathon Starter",
+  title: "CCS-SUMMIT — Campus Facility Reporting",
   description:
-    "Barebones Next.js, Firebase, and Vercel foundation for the CCS-SUMMIT Hackathon.",
+    "Mobile-first campus facility reporting system for CCS-SUMMIT. Report broken fixtures, track review status, and earn verified points.",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
     title: "CCS-SUMMIT",
   },
 };
@@ -27,13 +31,15 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#111315",
+  themeColor: "#10182B",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
-      <body>{children}</body>
+    <html lang="en" className={`${pixelFont.variable} ${sansFont.variable}`}>
+      <body>
+        <AuthProvider>{children}</AuthProvider>
+      </body>
     </html>
   );
 }

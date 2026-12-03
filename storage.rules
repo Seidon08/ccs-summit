@@ -2,14 +2,29 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    // Deny all reads and writes by default until your storage paths are defined.
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /evidence/{studentUid}/{allPaths=**} {
+      allow read: if isSignedIn() && (request.auth.uid == studentUid || isAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == studentUid
+        && request.resource.size < 50 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType.matches('video/.*')
+        );
+      allow delete: if isSignedIn() && (request.auth.uid == studentUid || isAdmin());
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }
-
-    // Example: user-owned uploads
-    // match /uploads/{userId}/{allPaths=**} {
-    //   allow read, write: if request.auth != null && request.auth.uid == userId;
-    // }
   }
 }

@@ -1,49 +1,35 @@
-# CCS-SUMMIT
+# CCS-SUMMIT — Campus Facility Reporting System
 
-Barebones starter for the **CCS-SUMMIT Hackathon** built with **Next.js (App Router + TypeScript)**, **Firebase**, and **Vercel**, with PWA metadata ready to evolve into a mobile app later.
+Mobile-first campus facility reporting system built for the **CCS-SUMMIT Hackathon** using **Next.js App Router**, **TypeScript**, **Vanilla CSS**, **Firebase (Auth, Firestore, Storage)**, **GitHub Actions**, and **Vercel**.
 
-## Stack
+## Features
 
-- **Framework:** Next.js 16 (App Router, TypeScript, Vanilla CSS)
-- **Backend / Services:** Firebase (`Auth`, `Firestore`, `Storage`, `Analytics`) in [`src/lib/firebase.ts`](src/lib/firebase.ts)
-- **Hosting / API:** Vercel (`vercel.json`, `/api/health`)
-- **Mobile Readiness:** Web App Manifest ([`src/app/manifest.ts`](src/app/manifest.ts)) + Capacitor-friendly structure
-- **CI:** GitHub Actions (`.github/workflows/ci.yml`) running lint, typecheck, and build
+- **Student Accounts (`/`):** 5-field sign-up (Name, Student ID, Course/Program, Year Level, Password) and Student ID + Password login.
+- **Mobile-First Reporting (`/`):** Photo or video evidence upload with progress indicator, separate observation time vs. authoritative server submission time, free-text normalized Building + Room/Area fields, and automatic draft preservation if upload fails.
+- **Pixel-Art Night Campus Scene:** Midnight navy (`#10182B`), warm cream (`#FFF1D0`), and amber (`#FFC857`) seaside campus artwork with warm computer-lab windows and water reflections. Animated states for **Submitted** (`Report received.` — letter slips into bottle and sets out to sea), **Pending review** (drifting bottle restored on refresh), and **Approved & rewarded** (treasure floats up with actual points earned), plus static `prefers-reduced-motion` fallbacks.
+- **Admin Review Queue (`/admin`):** Compact triage queue displaying evidence, description, observed/submitted times, location, **Students reporting this issue** (validated vs. pending separately), and **Recent issues at this location (past 30 days)**. Supports urgent prioritization, creating/linking issues, fixed 5-level intensity rubric (`Pencil`, `Notebook`, `Blackboard`, `Classroom`, `School`), atomic idempotent point awards with 20% first-reporter bonus transfer, and invalid report rejection (0 pts, report + Storage media deleted, brief student notice recorded).
 
-## 1. Local Setup
+## Firebase Console Setup (`ccs-summit`)
 
-```bash
-npm install
-cp .env.example .env.local
-```
+1. **Authentication:** Enable **Sign-in method -> Email/Password**.
+2. **Firestore Database:** Create the `(default)` Firestore database and paste the contents of [`firestore.rules`](firestore.rules) into **Firestore -> Rules -> Publish**.
+3. **Firebase Storage:** Enable Storage (Blaze free tier) and paste the contents of [`storage.rules`](storage.rules) into **Storage -> Rules -> Publish**.
+4. **Create an Admin Account:**
+   - In **Authentication -> Users**, add an admin user (e.g. `admin@ccs-summit.edu`) and copy its **User UID**.
+   - In **Firestore Database**, create a document in collection `users` with Document ID = that **User UID**, and add fields:
+     - `role` (string): `admin`
+     - `name` (string): `Campus Admin`
+     - `baselinePoints` (number): `0`
+     - `bonusPoints` (number): `0`
+     - `totalPoints` (number): `0`
+5. **Vercel Environment Variables:** Ensure all 7 `NEXT_PUBLIC_FIREBASE_*` **Config** variables are saved in Vercel and redeployed. Verify at `/api/health`.
 
-Fill in `.env.local` with your Firebase Web App credentials from the **CCS-SUMMIT** project in the [Firebase Console](https://console.firebase.google.com/) (**Project Settings -> General -> Your apps -> Web app**), then run:
+## First Working Demo Checklist
 
-```bash
-npm run dev
-```
-
-Visit `http://localhost:3000` (and `http://localhost:3000/api/health` to verify status).
-
-## 2. Firebase Setup (`CCS-SUMMIT`)
-
-1. Verify your exact Firebase Project ID in `.firebaserc` (Firebase sometimes appends a suffix like `ccs-summit-xxxxx`).
-2. Enable the services you need in the Firebase Console (Authentication, Firestore Database, Storage).
-3. Update `firestore.rules` and `storage.rules` before writing data (they default to deny-all for safety).
-4. Optional local emulators:
-   ```bash
-   npx firebase-tools login
-   npx firebase-tools emulators:start
-   ```
-   Set `NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true` in `.env.local` to point the app at local emulators.
-
-## 3. Vercel Setup
-
-1. Go to [vercel.com/new](https://vercel.com/new) and import **`Seidon08/ccs-summit`**.
-2. Add the `NEXT_PUBLIC_FIREBASE_*` environment variables from `.env.example` under **Project Settings -> Environment Variables**.
-3. Deploy — every push to `main` deploys to production and every PR gets a preview URL.
-
-## 4. Turning the Website into a Mobile App Later
-
-- **PWA (ready now):** `src/app/manifest.ts` and mobile viewport tags let users install the app straight to their home screen on iOS and Android.
-- **Native App Store wrapper (Capacitor):** When ready to ship a native binary, install `@capacitor/core`, `@capacitor/cli`, `@capacitor/ios`, and `@capacitor/android`, and point Capacitor at your deployed Vercel URL or static export.
+1. Register two students (e.g. `Ana` and `Ben`) on `/` and submit a photo/video report from each for the same fixture (`Ana` first, then `Ben`).
+2. Sign in as the admin on `/admin`.
+3. Approve `Ben`'s report first (create new `Moderate — Blackboard Level` issue -> `Ben` earns `20` pts).
+4. Approve `Ana`'s report second (link to that same issue -> `Ana` earns `24` pts = `20` baseline + `4` first-reporter bonus; `Ben` stays `20` pts; issue total `44` pts).
+5. Open the **Reviewed** tab on `/admin` and click **Retry Approval** to verify all balances stay unchanged.
+6. Submit a separate invalid report and click **Reject & Delete (0 pts)** to confirm media + report are deleted and the student sees `Not approved (0 pts)`.
+7. Refresh `/` on a phone-sized viewport to verify the restored pending/rewarded artwork and status.

@@ -2,13 +2,13 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "CCS-SUMMIT",
+    name: "CCS-SUMMIT Campus Watch",
     short_name: "CCS-SUMMIT",
-    description: "CCS-SUMMIT Hackathon web and mobile application.",
+    description: "Mobile-first campus facility reporting system for CCS-SUMMIT.",
     start_url: "/",
     display: "standalone",
-    background_color: "#f7f6f2",
-    theme_color: "#111315",
+    background_color: "#10182B",
+    theme_color: "#10182B",
     icons: [
       {
         src: "/favicon.ico",

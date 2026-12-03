@@ -9,11 +9,11 @@ Mobile-first campus facility reporting system built for the **CCS-SUMMIT Hackath
 - **Pixel-Art Night Campus Scene:** Midnight navy (`#10182B`), warm cream (`#FFF1D0`), and amber (`#FFC857`) seaside campus artwork with warm computer-lab windows and water reflections. Animated states for **Submitted** (`Report received.` — letter slips into bottle and sets out to sea), **Pending review** (drifting bottle restored on refresh), and **Approved & rewarded** (treasure floats up with actual points earned), plus static `prefers-reduced-motion` fallbacks.
 - **Admin Review Queue (`/admin`):** Compact triage queue displaying evidence, description, observed/submitted times, location, **Students reporting this issue** (validated vs. pending separately), and **Recent issues at this location (past 30 days)**. Supports urgent prioritization, creating/linking issues, fixed 5-level intensity rubric (`Pencil`, `Notebook`, `Blackboard`, `Classroom`, `School`), atomic idempotent point awards with 20% first-reporter bonus transfer, and invalid report rejection (0 pts, report + Storage media deleted, brief student notice recorded).
 
-## Firebase Console Setup (`ccs-summit`)
+## Firebase (Free Spark Plan) + Vercel Blob Setup
 
-1. **Authentication:** Enable **Sign-in method -> Email/Password**.
-2. **Firestore Database:** Create the `(default)` Firestore database and paste the contents of [`firestore.rules`](firestore.rules) into **Firestore -> Rules -> Publish**.
-3. **Firebase Storage:** Enable Storage (Blaze free tier) and paste the contents of [`storage.rules`](storage.rules) into **Storage -> Rules -> Publish**.
+1. **Firebase Authentication:** Enable **Sign-in method -> Email/Password**.
+2. **Firebase Firestore Database:** Create the `(default)` Firestore database and paste the contents of [`firestore.rules`](firestore.rules) into **Firestore -> Rules -> Publish**.
+3. **Vercel Blob (No Billing Card Needed):** In Vercel, open your **`ccs-summit`** project -> **Storage** tab -> **Create Database** -> **Blob** -> connect it to `ccs-summit` (Vercel automatically sets `BLOB_READ_WRITE_TOKEN`).
 4. **Create an Admin Account:**
    - In **Authentication -> Users**, add an admin user (e.g. `admin@ccs-summit.edu`) and copy its **User UID**.
    - In **Firestore Database**, create a document in collection `users` with Document ID = that **User UID**, and add fields:
@@ -22,7 +22,7 @@ Mobile-first campus facility reporting system built for the **CCS-SUMMIT Hackath
      - `baselinePoints` (number): `0`
      - `bonusPoints` (number): `0`
      - `totalPoints` (number): `0`
-5. **Vercel Environment Variables:** Ensure all 7 `NEXT_PUBLIC_FIREBASE_*` **Config** variables are saved in Vercel and redeployed. Verify at `/api/health`.
+5. **Vercel Environment Variables:** Ensure all 7 `NEXT_PUBLIC_FIREBASE_*` **Config** variables are saved in Vercel and redeployed. Verify both `firebaseConfigured: true` and `blobConfigured: true` at `/api/health`.
 
 ## First Working Demo Checklist
 

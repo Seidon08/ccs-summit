@@ -10,6 +10,7 @@
     "test": "node --test src/lib/scoring.test.ts src/lib/location.test.ts"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "firebase": "^13.4.0",
     "next": "16.5.0",
     "react": "19.3.1",

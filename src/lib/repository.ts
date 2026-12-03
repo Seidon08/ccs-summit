@@ -22,17 +22,8 @@ import {
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
-import {
-  deleteObject,
-  getDownloadURL,
-  ref as storageRef,
-  uploadBytesResumable,
-} from "firebase/storage";
-import {
-  getFirebaseAuth,
-  getFirebaseDb,
-  getFirebaseStorage,
-} from "./firebase";
+import { upload as uploadToVercelBlob } from "@vercel/blob/client";
+import { getFirebaseAuth, getFirebaseDb } from "./firebase";
 import { buildLocationKey, formatLocationLabel } from "./location";
 import {
   computeIssueRewardState,
@@ -59,13 +50,31 @@ const MAX_MEDIA_BYTES = 50 * 1024 * 1024; // 50 MB
 function requireServices() {
   const auth = getFirebaseAuth();
   const db = getFirebaseDb();
-  const storage = getFirebaseStorage();
-  if (!auth || !db || !storage) {
+  if (!auth || !db) {
     throw new Error(
       "Firebase is not configured yet. Add the NEXT_PUBLIC_FIREBASE_* environment variables in Vercel.",
     );
   }
-  return { auth, db, storage };
+  return { auth, db };
+}
+
+async function deleteBlobMedia(url: string, idToken: string): Promise<void> {
+  if (!url || !url.includes(".blob.vercel-storage.com")) {
+    return;
+  }
+  const response = await fetch("/api/media/delete", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ url }),
+  });
+
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(payload.error || "Failed to delete uploaded evidence from Vercel Blob.");
+  }
 }
 
 function timestampToMs(value: unknown, fallback = Date.now()): number {
@@ -251,7 +260,11 @@ export interface SubmitReportInput {
 export async function submitFacilityReport(
   input: SubmitReportInput,
 ): Promise<{ reportId: string }> {
-  const { db, storage } = requireServices();
+  const { auth, db } = requireServices();
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error("Please sign in again before submitting a report.");
+  }
 
   const building = input.building.trim();
   const roomArea = input.roomArea.trim();
@@ -281,35 +294,23 @@ export async function submitFacilityReport(
     throw new Error("File is too large. Please keep photo/video evidence under 50 MB.");
   }
 
+  const idToken = await currentUser.getIdToken();
   const safeName = input.file.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80);
   const mediaStoragePath = `evidence/${input.student.uid}/${Date.now()}-${safeName}`;
-  const fileRef = storageRef(storage, mediaStoragePath);
 
-  // Upload media with progress tracking
-  const mediaUrl = await new Promise<string>((resolve, reject) => {
-    const task = uploadBytesResumable(fileRef, input.file, {
-      contentType: input.file.type,
-    });
-    task.on(
-      "state_changed",
-      (snapshot) => {
-        if (snapshot.totalBytes > 0) {
-          const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
-          input.onUploadProgress?.(pct);
-        }
-      },
-      (err) => reject(err),
-      async () => {
-        try {
-          const url = await getDownloadURL(task.snapshot.ref);
-          resolve(url);
-        } catch (err) {
-          reject(err);
-        }
-      },
-    );
+  const blob = await uploadToVercelBlob(mediaStoragePath, input.file, {
+    access: "public",
+    handleUploadUrl: "/api/media/upload",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+    multipart: input.file.size > 4 * 1024 * 1024,
+    onUploadProgress: ({ percentage }) => {
+      input.onUploadProgress?.(Math.round(percentage));
+    },
   });
 
+  const mediaUrl = blob.url;
   const locationKey = buildLocationKey(building, roomArea);
   const locationLabel = formatLocationLabel(building, roomArea);
 
@@ -330,7 +331,7 @@ export async function submitFacilityReport(
       submittedAt: serverTimestamp(),
       submittedAtClientMs: Date.now(),
       mediaUrl,
-      mediaStoragePath,
+      mediaStoragePath: blob.pathname,
       mediaType: isVideo ? "video" : "image",
       mediaFileName: input.file.name,
       status: "pending",
@@ -345,7 +346,7 @@ export async function submitFacilityReport(
     return { reportId: docRef.id };
   } catch (err) {
     // Roll back uploaded media if saving the Firestore report fails
-    await deleteObject(fileRef).catch(() => {});
+    await deleteBlobMedia(mediaUrl, idToken).catch(() => {});
     throw err;
   }
 }
@@ -840,7 +841,7 @@ export async function approveReportTransaction(
 /**
  * Rejects an invalid report:
  * - Awards 0 points
- * - Deletes the uploaded photo/video from Firebase Storage
+ * - Deletes the uploaded photo/video from Vercel Blob
  * - Deletes the report document from Firestore
  * - Records a brief "Not approved (0 pts)" notice for the student
  */
@@ -849,7 +850,7 @@ export async function rejectReportAndCleanup(input: {
   adminUid: string;
   reason?: string;
 }): Promise<void> {
-  const { db, storage } = requireServices();
+  const { auth, db } = requireServices();
   const reportRef = doc(db, "reports", input.reportId);
   const snap = await getDoc(reportRef);
 
@@ -862,19 +863,10 @@ export async function rejectReportAndCleanup(input: {
     throw new Error("Approved reports cannot be rejected.");
   }
 
-  // Delete uploaded media first (ignore already-deleted object)
-  if (report.mediaStoragePath) {
-    try {
-      await deleteObject(storageRef(storage, report.mediaStoragePath));
-    } catch (err) {
-      const code =
-        err && typeof err === "object" && "code" in err
-          ? String((err as { code: unknown }).code)
-          : "";
-      if (code !== "storage/object-not-found") {
-        throw err;
-      }
-    }
+  // Delete uploaded media from Vercel Blob first
+  if (report.mediaUrl && auth.currentUser) {
+    const idToken = await auth.currentUser.getIdToken();
+    await deleteBlobMedia(report.mediaUrl, idToken);
   }
 
   const batch = writeBatch(db);

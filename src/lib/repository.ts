@@ -325,19 +325,62 @@ export async function submitFacilityReport(
   const safeName = input.file.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80);
   const mediaStoragePath = `evidence/${input.student.uid}/${Date.now()}-${safeName}`;
 
-  const blob = await uploadToVercelBlob(mediaStoragePath, input.file, {
-    access: "private",
-    handleUploadUrl: "/api/media/upload",
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-    multipart: input.file.size > 4 * 1024 * 1024,
-    onUploadProgress: ({ percentage }) => {
-      input.onUploadProgress?.(Math.round(percentage));
-    },
-  });
+  let mediaUrl = "";
+  let savedPathname = mediaStoragePath;
 
-  const mediaUrl = blob.url;
+  if (input.file.size <= 4 * 1024 * 1024) {
+    // Fast 1-step server upload for photos & short clips <= 4 MB (avoids client-token handshake)
+    input.onUploadProgress?.(20);
+    const formData = new FormData();
+    formData.append("file", input.file);
+
+    const uploadRes = await fetch("/api/media/direct", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: formData,
+    });
+
+    if (!uploadRes.ok) {
+      const payload = (await uploadRes.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        payload.error ||
+          `Evidence upload failed (HTTP ${uploadRes.status}). Check that Vercel Blob is connected to Production.`,
+      );
+    }
+
+    const uploaded = (await uploadRes.json()) as { url: string; pathname: string };
+    mediaUrl = uploaded.url;
+    savedPathname = uploaded.pathname;
+    input.onUploadProgress?.(100);
+  } else {
+    // Multipart direct-to-blob upload for large videos (4 MB – 50 MB)
+    try {
+      const blob = await uploadToVercelBlob(mediaStoragePath, input.file, {
+        access: "private",
+        handleUploadUrl: "/api/media/upload",
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+        multipart: true,
+        onUploadProgress: ({ percentage }) => {
+          input.onUploadProgress?.(Math.round(percentage));
+        },
+      });
+      mediaUrl = blob.url;
+      savedPathname = blob.pathname;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.toLowerCase().includes("client token")) {
+        throw new Error(
+          "Vercel Blob is not connected to this deployment yet. In Vercel, open Storage -> ccs-summit-evidence -> Projects -> Connect to ccs-summit (Production), then Redeploy.",
+        );
+      }
+      throw err;
+    }
+  }
+
   const locationKey = buildLocationKey(building, roomArea);
   const locationLabel = formatLocationLabel(building, roomArea);
   const icon = inferReportIcon(title, description, locationLabel);
@@ -361,7 +404,7 @@ export async function submitFacilityReport(
       submittedAt: serverTimestamp(),
       submittedAtClientMs: Date.now(),
       mediaUrl,
-      mediaStoragePath: blob.pathname,
+      mediaStoragePath: savedPathname,
       mediaType: isVideo ? "video" : "image",
       mediaFileName: input.file.name,
       status: "pending",

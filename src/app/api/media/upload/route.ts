@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
+import { getBlobToken } from "@/lib/blob-server";
 import { verifyFirebaseIdToken } from "@/lib/firebase-token";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export async function POST(request: Request) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const token = getBlobToken();
+  if (!token) {
     return NextResponse.json(
       {
         error:
-          "Vercel Blob is not connected yet. In Vercel, open Storage -> Create Database -> Blob and connect it to this project.",
+          "Vercel Blob is not connected to this deployment yet. In Vercel, open Storage -> ccs-summit-evidence -> Projects -> Connect to ccs-summit (Production), then Redeploy.",
       },
       { status: 503 },
     );
@@ -19,6 +21,7 @@ export async function POST(request: Request) {
 
   try {
     const jsonResponse = await handleUpload({
+      token,
       body,
       request,
       onBeforeGenerateToken: async (pathname) => {
@@ -46,11 +49,7 @@ export async function POST(request: Request) {
           ],
           maximumSizeInBytes: MAX_UPLOAD_BYTES,
           addRandomSuffix: true,
-          tokenPayload: JSON.stringify({ uid: user.uid }),
         };
-      },
-      onUploadCompleted: async () => {
-        // Report document is written atomically by the client immediately after upload completes.
       },
     });
 

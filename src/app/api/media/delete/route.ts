@@ -1,21 +1,11 @@
 import { NextResponse } from "next/server";
 import { del } from "@vercel/blob";
+import { getBlobToken, isVercelBlobUrl } from "@/lib/blob-server";
 import { verifyFirebaseIdToken } from "@/lib/firebase-token";
 
-function isVercelBlobUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (
-      parsed.protocol === "https:" &&
-      parsed.hostname.endsWith(".blob.vercel-storage.com")
-    );
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(request: Request) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  const token = getBlobToken();
+  if (!token) {
     return NextResponse.json(
       { error: "Vercel Blob is not configured." },
       { status: 503 },
@@ -40,7 +30,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await del(url);
+    await del(url, { token });
     return NextResponse.json({ deleted: true });
   } catch (error) {
     const message =

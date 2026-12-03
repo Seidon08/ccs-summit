@@ -18,6 +18,7 @@ export function Art({ name, size = 32 }: { name: string; size?: number }) {
 }
 export function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
+    Leaderboard: "M3 20h18 M5 17v-6h3v6z M11 17V4h3v13z M17 17V8h3v9z",
     Dashboard: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
     "My reports": "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7",
     Rewards:

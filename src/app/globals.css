@@ -939,3 +939,57 @@ input[type="file"] {
 .top nav {
   align-items: stretch;
 }
+.rank-context,
+.honor {
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.rank-context,
+.term-dates {
+  color: var(--muted);
+  font-size: 13px;
+}
+.term-dates,
+.rank-score small {
+  display: block;
+}
+.ranking {
+  list-style: none;
+  padding: 0 20px;
+  margin: 0;
+}
+.ranking li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.ranking li:last-child {
+  border-bottom: 0;
+}
+.rank-number,
+.rank-score {
+  font: 16px var(--pixel);
+}
+.rank-number {
+  color: var(--teal);
+}
+.rank-score {
+  text-align: right;
+}
+.rank-score small {
+  color: var(--teal);
+  font: 12px system-ui;
+}
+.ranking .row-copy strong small {
+  display: inline;
+  color: var(--teal);
+}
+@media (max-width: 560px) {
+  .top nav button {
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+  }
+}

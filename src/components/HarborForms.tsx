@@ -310,6 +310,7 @@ export function ReviewForm({
                   ? {
                       ...r,
                       issue: match || r.id,
+                      approvedAt: Date.now(),
                       level: existing?.level ?? level,
                     }
                   : r,

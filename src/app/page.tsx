@@ -1,13 +1,34 @@
 "use client";
-import { useEffect, useState } from "react";
-import { award, initialHarbor, levels, saveDemo } from "@/lib/harbor-demo";
+import { useEffect, useState, useCallback } from "react";
+import {
+  award,
+  initialHarbor,
+  levels,
+  saveDemo,
+  balances,
+  termBounds,
+} from "@/lib/harbor-demo";
 import type { Harbor, Report } from "@/lib/harbor-demo";
 import { Art, Evidence, Guide, Icon, Modal } from "@/components/HarborUI";
 import { AccountForm, ReportForm, ReviewForm } from "@/components/HarborForms";
 
-type Page = "Dashboard" | "My reports" | "Rewards" | "Admin review";
-type Dialog = "report" | "login" | "signup" | "profile" | "detail" | null;
-const pages: Page[] = ["Dashboard", "My reports", "Rewards"];
+import { Leaderboard, SemesterCalendar } from "@/components/Leaderboard";
+
+type Page =
+  | "Leaderboard"
+  | "Dashboard"
+  | "My reports"
+  | "Rewards"
+  | "Admin review";
+type Dialog =
+  | "calendar"
+  | "report"
+  | "login"
+  | "signup"
+  | "profile"
+  | "detail"
+  | null;
+const pages: Page[] = ["Dashboard", "My reports", "Rewards", "Leaderboard"];
 const date = (time: number | string) =>
   new Date(time).toLocaleDateString("en-US", {
     month: "short",
@@ -36,34 +57,58 @@ export default function Home() {
   const [sent, setSent] = useState(false);
   const [filter, setFilter] = useState("All");
   const [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    saveDemo((s) => s)
-      .then((s) => {
-        if (live) {
-          setState(s);
-          setReady(true);
-          if (!s.active) setDialog("login");
-        }
-      })
-      .catch(() => {
-        if (live)
-          setError(
-            "Browser storage is unavailable. Enable it to use the local demo.",
-          );
-      });
-    return () => {
-      live = false;
-    };
+  const [now, setNow] = useState(0);
+  const refresh = useCallback(async () => {
+    const current = await saveDemo((s) => s, false);
+    setState(current);
+    setNow(Date.now());
+    setReady(true);
+    return current;
   }, []);
+  useEffect(() => {
+    const onError = () => setError("Could not read the local demo database.");
+    const sync = () => {
+      void refresh().catch(onError);
+    };
+    void refresh()
+      .then((s) => {
+        if (!s.active) setDialog("login");
+      })
+      .catch(onError);
+    const channel =
+      typeof BroadcastChannel !== "undefined"
+        ? new BroadcastChannel("campus-harbor-updates")
+        : null;
+    channel?.addEventListener("message", sync);
+    window.addEventListener("focus", sync);
+    return () => {
+      channel?.close();
+      window.removeEventListener("focus", sync);
+    };
+  }, [refresh]);
+  useEffect(() => {
+    if (!ready) return;
+    const boundaries = (state.semesters ?? [])
+      .flatMap((t) => Object.values(termBounds(t)))
+      .filter((t) => t > now);
+    if (!boundaries.length) return;
+    const id = window.setTimeout(
+      () => {
+        void refresh().catch(() => setError("Could not refresh the semester."));
+      },
+      Math.min(2147483647, Math.max(0, Math.min(...boundaries) - Date.now())),
+    );
+    return () => window.clearTimeout(id);
+  }, [now, ready, refresh, state.semesters]);
   async function commit(change: (s: Harbor) => Harbor) {
     setState(await saveDemo(change));
+    setNow(Date.now());
   }
   const user = state.students.find((u) => u.id === state.active);
   const mine = state.reports
     .filter((r) => r.author === state.active)
     .sort((a, b) => b.time - a.time);
-  const points = mine.reduce((sum, r) => sum + total(r, state.reports), 0);
+  const points = (user && balances(state.reports).get(user.id)) ?? 0;
   const pending = mine.filter((r) => !r.issue).length;
   const target = state.reports.find((r) => r.id === selected);
   const initials =
@@ -108,7 +153,7 @@ export default function Home() {
     </button>
   );
   const stats = [
-    { name: "Total points", num: points, art: "coin", tone: "gold" },
+    { name: "My lifetime points", num: points, art: "coin", tone: "gold" },
     { name: "Reports sent", num: mine.length, art: "bottle", tone: "aqua" },
     { name: "Pending review", num: pending, art: "scroll", tone: "lilac" },
   ];
@@ -152,7 +197,9 @@ export default function Home() {
       </header>
       <main>
         {error && <p role="alert">{error}</p>}
-        {page === "Dashboard" ? (
+        {page === "Leaderboard" ? (
+          <Leaderboard state={state} now={now} />
+        ) : page === "Dashboard" ? (
           <>
             <section className="hero">
               <div className="hero-content">
@@ -285,6 +332,14 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
+                {page === "Admin review" && (
+                  <button
+                    className="text-button"
+                    onClick={() => setDialog("calendar")}
+                  >
+                    Semester calendar
+                  </button>
+                )}
                 {page === "My reports" && (
                   <button className="primary compact" onClick={report}>
                     <Icon name="plus" /> Report a problem
@@ -313,6 +368,11 @@ export default function Home() {
           Admin demo <Icon name="arrow" />
         </button>
       </footer>
+      {dialog === "calendar" && (
+        <Modal title="Semester calendar" onClose={() => setDialog(null)}>
+          <SemesterCalendar state={state} commit={commit} />
+        </Modal>
+      )}
       {dialog === "profile" && (
         <Modal title="Student profile" onClose={() => setDialog(null)}>
           <div className="modal-body">
@@ -321,6 +381,17 @@ export default function Home() {
             <p>
               {user?.program} · Year {user?.year}
             </p>
+            {state.semesters
+              ?.filter((t) => t.winners?.some((w) => w.id === user?.id))
+              .map((t) => (
+                <div key={t.start} className="award-note">
+                  <Art name="chest" size={28} />
+                  <span>
+                    <strong>Most Contributor Award</strong>
+                    <small className="term-dates">{t.name}</small>
+                  </span>
+                </div>
+              ))}
             <small>Local demo · This browser only</small>
             <div className="actions">
               <button className="primary" onClick={() => setDialog("signup")}>

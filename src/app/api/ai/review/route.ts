@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { get } from "@vercel/blob";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
-import { getBlobToken } from "@/lib/blob-server";
+import { getBlobCommandOptions } from "@/lib/blob-server";
 import { getAdminDb, isFirebaseAdminConfigured } from "@/lib/firebase-admin";
 import { verifyFirebaseIdToken } from "@/lib/firebase-token";
 import {
@@ -303,8 +303,10 @@ export async function POST(request: Request) {
   let mediaBuffer: Buffer | null = null;
   let mediaMimeType = "image/jpeg";
   try {
-    const blobToken = getBlobToken();
-    const blobResult = await get(mediaUrl, { access: "private", token: blobToken });
+    const blobResult = await get(mediaUrl, {
+      access: "private",
+      ...getBlobCommandOptions(),
+    });
     if (blobResult && blobResult.statusCode === 200 && blobResult.stream) {
       mediaMimeType = blobResult.blob.contentType || mediaMimeType;
       mediaBuffer = await readStreamToBuffer(blobResult.stream, MAX_INLINE_MEDIA_BYTES);

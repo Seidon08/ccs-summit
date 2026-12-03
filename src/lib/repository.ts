@@ -22,7 +22,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from "firebase/firestore";
-import { upload as uploadToVercelBlob } from "@vercel/blob/client";
+import { uploadPresigned } from "@vercel/blob/client";
 import { getFirebaseAuth, getFirebaseDb } from "./firebase";
 import { buildLocationKey, formatLocationLabel } from "./location";
 import {
@@ -355,9 +355,9 @@ export async function submitFacilityReport(
     savedPathname = uploaded.pathname;
     input.onUploadProgress?.(100);
   } else {
-    // Multipart direct-to-blob upload for large videos (4 MB – 50 MB)
+    // Multipart presigned upload for large videos (4 MB – 50 MB), OIDC-compatible
     try {
-      const blob = await uploadToVercelBlob(mediaStoragePath, input.file, {
+      const blob = await uploadPresigned(mediaStoragePath, input.file, {
         access: "private",
         handleUploadUrl: "/api/media/upload",
         headers: {
@@ -372,9 +372,9 @@ export async function submitFacilityReport(
       savedPathname = blob.pathname;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
-      if (msg.toLowerCase().includes("client token")) {
+      if (msg.toLowerCase().includes("presigned") || msg.toLowerCase().includes("token")) {
         throw new Error(
-          "Vercel Blob is not connected to this deployment yet. In Vercel, open Storage -> ccs-summit-evidence -> Projects -> Connect to ccs-summit (Production), then Redeploy.",
+          "Could not authorize large video upload. Check that Vercel Blob is connected to ccs-summit and redeployed.",
         );
       }
       throw err;

@@ -1,11 +1,14 @@
 import { NextResponse } from "next/server";
 import { del } from "@vercel/blob";
-import { getBlobToken, isVercelBlobUrl } from "@/lib/blob-server";
+import {
+  getBlobCommandOptions,
+  isBlobConfigured,
+  isVercelBlobUrl,
+} from "@/lib/blob-server";
 import { verifyFirebaseIdToken } from "@/lib/firebase-token";
 
 export async function POST(request: Request) {
-  const token = getBlobToken();
-  if (!token) {
+  if (!isBlobConfigured()) {
     return NextResponse.json(
       { error: "Vercel Blob is not configured." },
       { status: 503 },
@@ -30,7 +33,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    await del(url, { token });
+    await del(url, { ...getBlobCommandOptions() });
     return NextResponse.json({ deleted: true });
   } catch (error) {
     const message =

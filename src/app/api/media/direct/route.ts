@@ -1,17 +1,16 @@
 import { NextResponse } from "next/server";
 import { put } from "@vercel/blob";
-import { getBlobToken } from "@/lib/blob-server";
+import { getBlobCommandOptions, isBlobConfigured } from "@/lib/blob-server";
 import { verifyFirebaseIdToken } from "@/lib/firebase-token";
 
 const MAX_DIRECT_BYTES = 4 * 1024 * 1024; // 4 MB (Vercel serverless payload safe limit)
 
 export async function POST(request: Request) {
-  const token = getBlobToken();
-  if (!token) {
+  if (!isBlobConfigured()) {
     return NextResponse.json(
       {
         error:
-          "Vercel Blob is not connected to this deployment yet. In Vercel, open Storage -> ccs-summit-evidence -> Projects -> Connect to ccs-summit (Production), then Redeploy.",
+          "Vercel Blob is not connected to this deployment yet. In Vercel, connect your Blob store to ccs-summit and Redeploy.",
       },
       { status: 503 },
     );
@@ -48,7 +47,7 @@ export async function POST(request: Request) {
 
   if (file.size > MAX_DIRECT_BYTES) {
     return NextResponse.json(
-      { error: "File exceeds direct upload limit; use multipart client upload." },
+      { error: "File exceeds direct upload limit; use presigned upload." },
       { status: 413 },
     );
   }
@@ -61,7 +60,7 @@ export async function POST(request: Request) {
       access: "private",
       addRandomSuffix: true,
       contentType: file.type,
-      token,
+      ...getBlobCommandOptions(),
     });
     return NextResponse.json({
       url: blob.url,

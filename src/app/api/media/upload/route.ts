@@ -1,30 +1,32 @@
 import { NextResponse } from "next/server";
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
-import { getBlobToken } from "@/lib/blob-server";
+import { issueSignedToken } from "@vercel/blob";
+import {
+  handleUploadPresigned,
+  type HandleUploadPresignedBody,
+} from "@vercel/blob/client";
+import { getBlobCommandOptions, isBlobConfigured } from "@/lib/blob-server";
 import { verifyFirebaseIdToken } from "@/lib/firebase-token";
 
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
 
 export async function POST(request: Request) {
-  const token = getBlobToken();
-  if (!token) {
+  if (!isBlobConfigured()) {
     return NextResponse.json(
       {
         error:
-          "Vercel Blob is not connected to this deployment yet. In Vercel, open Storage -> ccs-summit-evidence -> Projects -> Connect to ccs-summit (Production), then Redeploy.",
+          "Vercel Blob is not connected to this deployment yet. In Vercel, connect your Blob store to ccs-summit and Redeploy.",
       },
       { status: 503 },
     );
   }
 
-  const body = (await request.json()) as HandleUploadBody;
+  const body = (await request.json()) as HandleUploadPresignedBody;
 
   try {
-    const jsonResponse = await handleUpload({
-      token,
+    const jsonResponse = await handleUploadPresigned({
       body,
       request,
-      onBeforeGenerateToken: async (pathname) => {
+      getSignedToken: async (pathname) => {
         const user = await verifyFirebaseIdToken(request);
         if (!user) {
           throw new Error("Please sign in before uploading photo or video evidence.");
@@ -34,7 +36,9 @@ export async function POST(request: Request) {
           throw new Error("Invalid upload path for current student.");
         }
 
-        return {
+        const token = await issueSignedToken({
+          pathname,
+          operations: ["put"],
           allowedContentTypes: [
             "image/jpeg",
             "image/png",
@@ -48,7 +52,14 @@ export async function POST(request: Request) {
             "video/3gpp",
           ],
           maximumSizeInBytes: MAX_UPLOAD_BYTES,
-          addRandomSuffix: true,
+          ...getBlobCommandOptions(),
+        });
+
+        return {
+          token,
+          urlOptions: {
+            addRandomSuffix: true,
+          },
         };
       },
     });

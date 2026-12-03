@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { get } from "@vercel/blob";
-import { getBlobToken, isVercelBlobUrl } from "@/lib/blob-server";
+import {
+  getBlobCommandOptions,
+  isBlobConfigured,
+  isVercelBlobUrl,
+} from "@/lib/blob-server";
 
 export async function GET(request: NextRequest) {
-  const token = getBlobToken();
-  if (!token) {
+  if (!isBlobConfigured()) {
     return NextResponse.json(
       { error: "Vercel Blob is not configured." },
       { status: 503 },
@@ -17,7 +20,10 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await get(url, { access: "private", token });
+    const result = await get(url, {
+      access: "private",
+      ...getBlobCommandOptions(),
+    });
     if (!result || result.statusCode !== 200 || !result.stream) {
       return NextResponse.json({ error: "Evidence not found." }, { status: 404 });
     }

@@ -299,7 +299,7 @@ export async function submitFacilityReport(
   const mediaStoragePath = `evidence/${input.student.uid}/${Date.now()}-${safeName}`;
 
   const blob = await uploadToVercelBlob(mediaStoragePath, input.file, {
-    access: "public",
+    access: "private",
     handleUploadUrl: "/api/media/upload",
     headers: {
       Authorization: `Bearer ${idToken}`,

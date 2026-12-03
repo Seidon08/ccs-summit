@@ -31,3 +31,11 @@ export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+export function getEvidenceViewUrl(mediaUrl: string): string {
+  if (!mediaUrl) return "";
+  if (mediaUrl.includes(".blob.vercel-storage.com")) {
+    return `/api/media/view?url=${encodeURIComponent(mediaUrl)}`;
+  }
+  return mediaUrl;
+}

@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useAuth } from "./AuthProvider";
-import { formatDateTime, formatIsoDateTime } from "@/lib/format";
+import { formatDateTime, formatIsoDateTime, getEvidenceViewUrl } from "@/lib/format";
 import {
   countPendingReportsAtLocation,
   countRecentIssuesAtLocation,
@@ -558,21 +558,21 @@ export function AdminPortal() {
                         <div className="queue-card__media">
                           {report.mediaType === "video" ? (
                             <video
-                              src={report.mediaUrl}
+                              src={getEvidenceViewUrl(report.mediaUrl)}
                               controls
                               playsInline
                               className="queue-media-el"
                             />
                           ) : (
                             <a
-                              href={report.mediaUrl}
+                              href={getEvidenceViewUrl(report.mediaUrl)}
                               target="_blank"
                               rel="noreferrer"
                               title="Open full-resolution evidence"
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
-                                src={report.mediaUrl}
+                                src={getEvidenceViewUrl(report.mediaUrl)}
                                 alt={`Evidence for ${report.locationLabel}`}
                                 className="queue-media-el"
                               />
@@ -660,7 +660,7 @@ export function AdminPortal() {
                               {isExpanded ? "Hide Review Panel" : "Review / Decide"}
                             </button>
                             <a
-                              href={report.mediaUrl}
+                              href={getEvidenceViewUrl(report.mediaUrl)}
                               target="_blank"
                               rel="noreferrer"
                               className="ghost-btn"
@@ -1012,7 +1012,7 @@ export function AdminPortal() {
                             : "Retry Approval (Verify Balances Unchanged)"}
                         </button>
                         <a
-                          href={report.mediaUrl}
+                          href={getEvidenceViewUrl(report.mediaUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="ghost-btn"

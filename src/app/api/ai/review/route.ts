@@ -14,7 +14,7 @@ import {
 } from "@/lib/scoring";
 import type { ApprovedReporterEntry } from "@/lib/types";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const AUTO_APPROVE_CONFIDENCE_THRESHOLD = 0.75;
 const MAX_INLINE_MEDIA_BYTES = 15 * 1024 * 1024; // 15 MB for inline multimodal Gemini request
 

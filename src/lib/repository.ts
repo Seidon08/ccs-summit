@@ -17,6 +17,7 @@ import {
   query,
   runTransaction,
   serverTimestamp,
+  setDoc,
   updateDoc,
   where,
   writeBatch,
@@ -188,9 +189,8 @@ export async function signUpStudent(input: StudentSignUpInput): Promise<UserProf
     createdAtMs: nowMs,
   };
 
-  const batch = writeBatch(db);
-  batch.set(doc(db, "users", credential.user.uid), profileData);
-  batch.set(doc(db, "leaderboard", credential.user.uid), {
+  await setDoc(doc(db, "users", credential.user.uid), profileData);
+  await setDoc(doc(db, "leaderboard", credential.user.uid), {
     uid: credential.user.uid,
     name,
     baselinePoints: 0,
@@ -198,8 +198,7 @@ export async function signUpStudent(input: StudentSignUpInput): Promise<UserProf
     totalPoints: 0,
     updatedAt: serverTimestamp(),
     updatedAtMs: nowMs,
-  });
-  await batch.commit();
+  }).catch(() => {});
 
   return {
     uid: credential.user.uid,
@@ -786,13 +785,22 @@ export async function approveReportTransaction(
           )
         : null;
       return {
-        alreadyApproved: true,
-        issueId: report.issueId,
-        issueTitle: existingIssue?.title ?? report.issueTitle ?? "Validated issue",
-        distinctStudentCount: existingIssue?.distinctStudentCount ?? 1,
-        bonusWinnerName: existingIssue?.bonusWinnerName ?? null,
-        bonusTransferredFrom: null,
-        issueTotalPoints: existingIssue?.issueTotalPoints ?? 0,
+        result: {
+          alreadyApproved: true,
+          issueId: report.issueId,
+          issueTitle: existingIssue?.title ?? report.issueTitle ?? "Validated issue",
+          distinctStudentCount: existingIssue?.distinctStudentCount ?? 1,
+          bonusWinnerName: existingIssue?.bonusWinnerName ?? null,
+          bonusTransferredFrom: null,
+          issueTotalPoints: existingIssue?.issueTotalPoints ?? 0,
+        },
+        leaderboardUpdates: [] as Array<{
+          uid: string;
+          name: string;
+          baselinePoints: number;
+          bonusPoints: number;
+          totalPoints: number;
+        }>,
       };
     }
 
@@ -976,7 +984,15 @@ export async function approveReportTransaction(
       });
     }
 
-    // 5. Apply exact balance deltas to affected student profiles and public leaderboard entries
+    // 5. Apply exact balance deltas to affected student profiles
+    const leaderboardUpdates: Array<{
+      uid: string;
+      name: string;
+      baselinePoints: number;
+      bonusPoints: number;
+      totalPoints: number;
+    }> = [];
+
     for (const delta of deltas) {
       const existingUser = userSnaps.get(delta.studentUid);
       if (!existingUser) continue;
@@ -1000,30 +1016,45 @@ export async function approveReportTransaction(
         totalPoints: nextTotal,
       });
 
-      tx.set(
-        doc(db, "leaderboard", delta.studentUid),
-        {
-          uid: delta.studentUid,
-          name: displayName,
-          baselinePoints: nextBaseline,
-          bonusPoints: nextBonus,
-          totalPoints: nextTotal,
-          updatedAt: serverTimestamp(),
-          updatedAtMs: nowMs,
-        },
-        { merge: true },
-      );
+      leaderboardUpdates.push({
+        uid: delta.studentUid,
+        name: displayName,
+        baselinePoints: nextBaseline,
+        bonusPoints: nextBonus,
+        totalPoints: nextTotal,
+      });
     }
 
     return {
-      alreadyApproved: false,
-      issueId: issueRef.id,
-      issueTitle,
-      distinctStudentCount: nextState.distinctStudentCount,
-      bonusWinnerName: bonusWinnerEntry?.studentName ?? null,
-      bonusTransferredFrom,
-      issueTotalPoints: nextState.issueTotalPoints,
+      result: {
+        alreadyApproved: false,
+        issueId: issueRef.id,
+        issueTitle,
+        distinctStudentCount: nextState.distinctStudentCount,
+        bonusWinnerName: bonusWinnerEntry?.studentName ?? null,
+        bonusTransferredFrom,
+        issueTotalPoints: nextState.issueTotalPoints,
+      },
+      leaderboardUpdates,
     };
+  }).then(async (txOut): Promise<ApproveReportResult> => {
+    if (txOut.leaderboardUpdates.length > 0) {
+      const syncNow = Date.now();
+      await Promise.all(
+        txOut.leaderboardUpdates.map((entry) =>
+          setDoc(
+            doc(db, "leaderboard", entry.uid),
+            {
+              ...entry,
+              updatedAt: serverTimestamp(),
+              updatedAtMs: syncNow,
+            },
+            { merge: true },
+          ).catch(() => {}),
+        ),
+      );
+    }
+    return txOut.result;
   });
 }
 
@@ -1269,8 +1300,15 @@ export async function revokeApprovedReportAndCleanup(input: {
       }
     }
 
-    // 5. Apply exact balance deltas to all affected users and leaderboard entries
-    const revokeNowMs = Date.now();
+    // 5. Apply exact balance deltas to all affected users
+    const leaderboardUpdates: Array<{
+      uid: string;
+      name: string;
+      baselinePoints: number;
+      bonusPoints: number;
+      totalPoints: number;
+    }> = [];
+
     for (const delta of deltas) {
       const existingUser = userSnaps.get(delta.studentUid);
       if (!existingUser) continue;
@@ -1294,19 +1332,13 @@ export async function revokeApprovedReportAndCleanup(input: {
         totalPoints: nextTotal,
       });
 
-      tx.set(
-        doc(db, "leaderboard", delta.studentUid),
-        {
-          uid: delta.studentUid,
-          name: displayName,
-          baselinePoints: nextBaseline,
-          bonusPoints: nextBonus,
-          totalPoints: nextTotal,
-          updatedAt: serverTimestamp(),
-          updatedAtMs: revokeNowMs,
-        },
-        { merge: true },
-      );
+      leaderboardUpdates.push({
+        uid: delta.studentUid,
+        name: displayName,
+        baselinePoints: nextBaseline,
+        bonusPoints: nextBonus,
+        totalPoints: nextTotal,
+      });
     }
 
     const revokedDelta = deltas.find((d) => d.studentUid === report.studentUid);
@@ -1314,16 +1346,34 @@ export async function revokeApprovedReportAndCleanup(input: {
     const nextBonusUid = nextState.bonusAward?.studentUid ?? null;
 
     return {
-      revokedStudentName: report.studentName,
-      pointsRevoked: Math.abs(revokedDelta?.totalDelta ?? 0),
-      bonusTransferredTo:
-        nextBonusUid && nextBonusUid !== prevBonusUid
-          ? (nextBonusEntry?.studentName ?? nextBonusUid)
-          : null,
-      bonusRemoved: Boolean(prevBonusUid && !nextBonusUid),
-      issueDeleted,
+      result: {
+        revokedStudentName: report.studentName,
+        pointsRevoked: Math.abs(revokedDelta?.totalDelta ?? 0),
+        bonusTransferredTo:
+          nextBonusUid && nextBonusUid !== prevBonusUid
+            ? (nextBonusEntry?.studentName ?? nextBonusUid)
+            : null,
+        bonusRemoved: Boolean(prevBonusUid && !nextBonusUid),
+        issueDeleted,
+      },
+      leaderboardUpdates,
     };
   });
+
+  const syncNow = Date.now();
+  await Promise.all(
+    txResult.leaderboardUpdates.map((entry) =>
+      setDoc(
+        doc(db, "leaderboard", entry.uid),
+        {
+          ...entry,
+          updatedAt: serverTimestamp(),
+          updatedAtMs: syncNow,
+        },
+        { merge: true },
+      ).catch(() => {}),
+    ),
+  );
 
   // Delete uploaded media from Vercel Blob after Firestore commit
   if (initialReport.mediaUrl && auth.currentUser) {
@@ -1331,7 +1381,7 @@ export async function revokeApprovedReportAndCleanup(input: {
     await deleteBlobMedia(initialReport.mediaUrl, idToken).catch(() => {});
   }
 
-  return txResult;
+  return txResult.result;
 }
 
 export async function toggleReportUrgentFlag(

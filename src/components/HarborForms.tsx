@@ -734,14 +734,14 @@ export function AdminReviewForm({
           >
             {busy ? "Approving…" : `Approve (+${levelDef.baselinePoints} pts)`}
           </button>
-          {!report.aiReview && (
+          {(!report.aiReview || report.aiReview.confidence === 0) && (
             <button
               type="button"
               className="text-button"
               disabled={busy}
               onClick={handleRunAi}
             >
-              Run AI check
+              {report.aiReview ? "Retry AI check" : "Run AI check"}
             </button>
           )}
           <button

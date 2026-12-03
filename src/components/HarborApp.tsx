@@ -144,21 +144,55 @@ export function HarborApp({
         setRawIssues(next);
         setNowMs(Date.now());
       }),
-      subscribeAllAwards((next) => {
-        setRawAllAwards(next);
-        setNowMs(Date.now());
-      }),
-      subscribeLeaderboardEntries(setRawLeaderboard),
-      subscribeSemesters((next) => {
-        setRawSemesters(next);
-        setNowMs(Date.now());
-      }),
+      subscribeAllAwards(
+        (next) => {
+          setRawAllAwards(next);
+          setNowMs(Date.now());
+        },
+        () => {},
+      ),
+      subscribeLeaderboardEntries(setRawLeaderboard, () => {}),
+      subscribeSemesters(
+        (next) => {
+          setRawSemesters(next);
+          setNowMs(Date.now());
+        },
+        () => {},
+      ),
     ];
 
+    let active = true;
+    authUser
+      .getIdToken()
+      .then((token) =>
+        fetch("/api/leaderboard", {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        }),
+      )
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            awards?: PointAwardDoc[];
+            entries?: LeaderboardEntry[];
+            semesters?: SemesterDoc[];
+          } | null,
+        ) => {
+          if (!active || !data) return;
+          if (data.awards) setRawAllAwards(data.awards);
+          if (data.entries) setRawLeaderboard(data.entries);
+          if (data.semesters) setRawSemesters(data.semesters);
+          setNowMs(Date.now());
+        },
+      )
+      .catch(() => {});
+
     return () => {
+      active = false;
       for (const unsub of unsubs) unsub();
     };
-  }, [authUser]);
+  }, [authUser, page, feedback]);
 
   // Subscribe to all reports when signed in as an admin
   useEffect(() => {

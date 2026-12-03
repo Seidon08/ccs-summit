@@ -22,7 +22,10 @@ Mobile-first campus facility reporting system built for the **CCS-SUMMIT Hackath
      - `baselinePoints` (number): `0`
      - `bonusPoints` (number): `0`
      - `totalPoints` (number): `0`
-5. **Vercel Environment Variables:** Ensure all 7 `NEXT_PUBLIC_FIREBASE_*` **Config** variables are saved in Vercel and redeployed. Verify both `firebaseConfigured: true` and `blobConfigured: true` at `/api/health`.
+5. **AI Auto-Approval (Gemini 2.5 Flash):** Add these two **Secret** (not Config!) environment variables in Vercel -> **Settings -> Environment Variables**:
+   - `GEMINI_API_KEY`: Create a free API key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+   - `FIREBASE_SERVICE_ACCOUNT_JSON`: In Firebase Console -> **Project Settings -> Service accounts -> Generate new private key**, download the JSON file, and paste its full contents into Vercel as a **Secret**.
+6. **Vercel Environment Variables:** Ensure all 7 `NEXT_PUBLIC_FIREBASE_*` **Config** variables, `BLOB_READ_WRITE_TOKEN`, and the 2 AI **Secret** variables are saved and redeployed. Verify all four flags are `true` at `/api/health`.
 
 ## First Working Demo Checklist
 

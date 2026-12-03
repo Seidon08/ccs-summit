@@ -14,11 +14,13 @@ import {
   logoutCurrentUser,
   mapFirebaseError,
   rejectReportAndCleanup,
+  revokeApprovedReportAndCleanup,
   setIssueStatus,
   subscribeAllIssues,
   subscribeAllReports,
   toggleIssueUrgentFlag,
   toggleReportUrgentFlag,
+  triggerAiReview,
 } from "@/lib/repository";
 import {
   INTENSITY_RUBRIC,
@@ -60,6 +62,8 @@ export function AdminPortal() {
   const [busyIssueId, setBusyIssueId] = useState<string | null>(null);
   const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
+  const [reviewedFilter, setReviewedFilter] = useState<"all" | "ai">("all");
+  const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
 
   const isAdmin = Boolean(authUser && profile?.role === "admin");
 
@@ -128,16 +132,36 @@ export function AdminPortal() {
     [reports],
   );
 
+  const aiApprovedCount = useMemo(
+    () => approvedReports.filter((r) => r.approvalSource === "ai").length,
+    [approvedReports],
+  );
+
+  const visibleApprovedReports = useMemo(
+    () =>
+      reviewedFilter === "ai"
+        ? approvedReports.filter((r) => r.approvalSource === "ai")
+        : approvedReports,
+    [approvedReports, reviewedFilter],
+  );
+
   function getOrCreateDraft(report: FacilityReport): ReviewDraft {
     const existing = reviewDrafts[report.id];
     if (existing) return existing;
 
-    const matchingOpen = openIssues.find((i) => i.locationKey === report.locationKey);
+    const aiMatchedOpen = report.aiReview?.matchedIssueId
+      ? openIssues.find((i) => i.id === report.aiReview?.matchedIssueId)
+      : undefined;
+    const matchingOpen =
+      aiMatchedOpen ?? openIssues.find((i) => i.locationKey === report.locationKey);
     return {
       mode: matchingOpen ? "existing" : "new",
       existingIssueId: matchingOpen?.id ?? openIssues[0]?.id ?? "",
-      newIssueTitle: `${report.roomArea} — ${report.description.slice(0, 48)}`,
-      intensityLevel: matchingOpen?.intensityLevel ?? 2,
+      newIssueTitle:
+        report.aiReview?.suggestedIssueTitle ||
+        `${report.roomArea} — ${report.description.slice(0, 48)}`,
+      intensityLevel:
+        matchingOpen?.intensityLevel ?? report.aiReview?.suggestedIntensityLevel ?? 2,
       urgent: report.urgentFlag,
       rejectReason: "",
     };
@@ -261,6 +285,64 @@ export function AdminPortal() {
         `Rejected ${report.studentName}'s report (0 pts). Report and uploaded media deleted; brief notice sent to student.`,
       );
       setExpandedReportId(null);
+    } catch (err) {
+      setDataError(mapFirebaseError(err));
+    } finally {
+      setBusyReportId(null);
+    }
+  }
+
+  async function handleRevokeApprovedReport(report: FacilityReport) {
+    if (!authUser) return;
+    setBusyReportId(report.id);
+    setDataError(null);
+    setActionFeedback(null);
+    try {
+      const result = await revokeApprovedReportAndCleanup({
+        reportId: report.id,
+        adminUid: authUser.uid,
+        reason: revokeReasons[report.id],
+      });
+
+      const extras: string[] = [];
+      if (result.bonusTransferredTo) {
+        extras.push(`first-reporter bonus transferred to ${result.bonusTransferredTo}`);
+      } else if (result.bonusRemoved) {
+        extras.push("first-reporter bonus removed (<2 distinct students left)");
+      }
+      if (result.issueDeleted) {
+        extras.push("empty issue removed");
+      }
+
+      setActionFeedback(
+        `Revoked ${result.pointsRevoked} pts from ${result.revokedStudentName} and deleted report + media.${
+          extras.length > 0 ? ` (${extras.join("; ")})` : ""
+        }`,
+      );
+    } catch (err) {
+      setDataError(mapFirebaseError(err));
+    } finally {
+      setBusyReportId(null);
+    }
+  }
+
+  async function handleRunAiCheck(report: FacilityReport) {
+    setBusyReportId(report.id);
+    setDataError(null);
+    setActionFeedback(null);
+    try {
+      const res = await triggerAiReview(report.id);
+      if (res.outcome === "auto_approved") {
+        setActionFeedback(
+          `AI auto-approved ${report.studentName}'s report ("${res.issueTitle ?? report.locationLabel}").`,
+        );
+      } else if (res.outcome === "needs_admin") {
+        setActionFeedback(
+          `AI flagged ${report.studentName}'s report for human review: ${res.reason ?? "Needs verification."}`,
+        );
+      } else {
+        setActionFeedback(res.reason ?? "AI review skipped.");
+      }
     } catch (err) {
       setDataError(mapFirebaseError(err));
     } finally {
@@ -612,6 +694,24 @@ export function AdminPortal() {
 
                           <p className="queue-description">{report.description}</p>
 
+                          {report.aiReview && (
+                            <div
+                              className={`ai-banner ai-banner--${report.aiReview.verdict}`}
+                            >
+                              <strong>
+                                AI Check (
+                                {report.aiReview.verdict === "invalid"
+                                  ? "Likely invalid"
+                                  : report.aiReview.verdict === "valid"
+                                    ? "Low-confidence valid"
+                                    : "Uncertain"}
+                                {" · "}
+                                {Math.round(report.aiReview.confidence * 100)}%):
+                              </strong>{" "}
+                              {report.aiReview.reason}
+                            </div>
+                          )}
+
                           <div className="queue-timestamps">
                             <span>
                               <strong>Observed:</strong>{" "}
@@ -659,6 +759,16 @@ export function AdminPortal() {
                             >
                               {isExpanded ? "Hide Review Panel" : "Review / Decide"}
                             </button>
+                            {!report.aiReview && (
+                              <button
+                                type="button"
+                                className="chip-btn"
+                                disabled={isBusy}
+                                onClick={() => handleRunAiCheck(report)}
+                              >
+                                {isBusy ? "Checking..." : "Run AI Check"}
+                              </button>
+                            )}
                             <a
                               href={getEvidenceViewUrl(report.mediaUrl)}
                               target="_blank"
@@ -959,19 +1069,39 @@ export function AdminPortal() {
             </section>
           )}
 
-          {/* TAB 3: REVIEWED / APPROVED REPORTS (includes idempotent retry verification) */}
+          {/* TAB 3: REVIEWED / APPROVED REPORTS (AI audit, revoke points, idempotent retry check) */}
           {activeTab === "reviewed" && (
             <section className="queue-list" aria-label="Reviewed reports">
-              {approvedReports.length === 0 ? (
+              <div className="admin-toolbar">
+                <div className="tab-row" role="group" aria-label="Filter reviewed reports">
+                  <button
+                    type="button"
+                    className={`tab-btn ${reviewedFilter === "all" ? "is-active" : ""}`}
+                    onClick={() => setReviewedFilter("all")}
+                  >
+                    All Reviewed ({approvedReports.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${reviewedFilter === "ai" ? "is-active" : ""}`}
+                    onClick={() => setReviewedFilter("ai")}
+                  >
+                    AI Auto-Approved ({aiApprovedCount})
+                  </button>
+                </div>
+              </div>
+
+              {visibleApprovedReports.length === 0 ? (
                 <div className="card empty-card">
-                  <h2 className="pixel-title sub-heading">No Approved Reports Yet</h2>
+                  <h2 className="pixel-title sub-heading">No Reviewed Reports</h2>
                   <p className="muted-copy">
-                    Approved reports appear here with their linked issue and an idempotent
-                    retry check.
+                    {reviewedFilter === "ai"
+                      ? "No AI auto-approved reports yet."
+                      : "Approved reports appear here for auditing, point revocation, and idempotent retry checks."}
                   </p>
                 </div>
               ) : (
-                approvedReports.map((report) => {
+                visibleApprovedReports.map((report) => {
                   const def = report.intensityLevel
                     ? getIntensityDefinition(report.intensityLevel)
                     : null;
@@ -979,46 +1109,119 @@ export function AdminPortal() {
 
                   return (
                     <article key={report.id} className="card reviewed-card">
-                      <div className="queue-card__header">
-                        <div>
-                          <h2 className="queue-location">
-                            {report.issueTitle ?? report.locationLabel}
-                          </h2>
-                          <p className="queue-reporter">
-                            {report.studentName} ({report.studentId}) ·{" "}
-                            {report.locationLabel}
-                          </p>
+                      <div className="queue-card__main">
+                        <div className="queue-card__media">
+                          {report.mediaType === "video" ? (
+                            <video
+                              src={getEvidenceViewUrl(report.mediaUrl)}
+                              controls
+                              playsInline
+                              className="queue-media-el"
+                            />
+                          ) : (
+                            <a
+                              href={getEvidenceViewUrl(report.mediaUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={getEvidenceViewUrl(report.mediaUrl)}
+                                alt={`Evidence for ${report.locationLabel}`}
+                                className="queue-media-el"
+                              />
+                            </a>
+                          )}
                         </div>
-                        {def && <span className="intensity-badge">{def.displayLabel}</span>}
-                      </div>
 
-                      <p className="queue-description">{report.description}</p>
+                        <div className="queue-card__body">
+                          <div className="queue-card__header">
+                            <div>
+                              <h2 className="queue-location">
+                                {report.issueTitle ?? report.locationLabel}
+                              </h2>
+                              <p className="queue-reporter">
+                                {report.studentName} ({report.studentId}) ·{" "}
+                                {report.locationLabel}
+                              </p>
+                            </div>
+                            <div className="pill-group">
+                              {report.approvalSource === "ai" ? (
+                                <span className="ai-badge">
+                                  AI Auto-Approved
+                                  {report.aiReview
+                                    ? ` (${Math.round(report.aiReview.confidence * 100)}%)`
+                                    : ""}
+                                </span>
+                              ) : (
+                                <span className="status-pill status-pill--approved">
+                                  Admin Approved
+                                </span>
+                              )}
+                              {def && (
+                                <span className="intensity-badge">{def.displayLabel}</span>
+                              )}
+                            </div>
+                          </div>
 
-                      <div className="queue-timestamps">
-                        <span>Observed: {formatIsoDateTime(report.observedAtIso)}</span>
-                        <span>Submitted: {formatDateTime(report.submittedAtMs)}</span>
-                        <span>Reviewed: {formatDateTime(report.reviewedAtMs)}</span>
-                      </div>
+                          <p className="queue-description">{report.description}</p>
 
-                      <div className="issue-actions">
-                        <button
-                          type="button"
-                          className="chip-btn"
-                          disabled={isBusy}
-                          onClick={() => handleRetryApprovedReport(report)}
-                        >
-                          {isBusy
-                            ? "Verifying..."
-                            : "Retry Approval (Verify Balances Unchanged)"}
-                        </button>
-                        <a
-                          href={getEvidenceViewUrl(report.mediaUrl)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="ghost-btn"
-                        >
-                          View Evidence
-                        </a>
+                          {report.aiReview?.reason && (
+                            <div className="ai-banner ai-banner--valid">
+                              <strong>AI note:</strong> {report.aiReview.reason}
+                            </div>
+                          )}
+
+                          <div className="queue-timestamps">
+                            <span>Observed: {formatIsoDateTime(report.observedAtIso)}</span>
+                            <span>Submitted: {formatDateTime(report.submittedAtMs)}</span>
+                            <span>Reviewed: {formatDateTime(report.reviewedAtMs)}</span>
+                          </div>
+
+                          <div className="issue-actions">
+                            <button
+                              type="button"
+                              className="chip-btn"
+                              disabled={isBusy}
+                              onClick={() => handleRetryApprovedReport(report)}
+                            >
+                              {isBusy
+                                ? "Verifying..."
+                                : "Retry Approval (Verify Balances Unchanged)"}
+                            </button>
+                            <a
+                              href={getEvidenceViewUrl(report.mediaUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="ghost-btn"
+                            >
+                              View Evidence
+                            </a>
+                          </div>
+
+                          <div className="reject-box revoke-box">
+                            <input
+                              type="text"
+                              placeholder="Reason for revoking points (optional)"
+                              value={revokeReasons[report.id] ?? ""}
+                              onChange={(e) =>
+                                setRevokeReasons((prev) => ({
+                                  ...prev,
+                                  [report.id]: e.target.value,
+                                }))
+                              }
+                              disabled={isBusy}
+                            />
+                            <button
+                              type="button"
+                              className="btn-danger"
+                              disabled={isBusy}
+                              onClick={() => handleRevokeApprovedReport(report)}
+                            >
+                              {isBusy ? "Revoking..." : "Revoke Points & Delete"}
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </article>
                   );

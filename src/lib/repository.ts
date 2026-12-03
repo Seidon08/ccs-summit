@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -26,6 +27,8 @@ import { upload as uploadToVercelBlob } from "@vercel/blob/client";
 import { getFirebaseAuth, getFirebaseDb } from "./firebase";
 import { buildLocationKey, formatLocationLabel } from "./location";
 import {
+  baselineAwardDocId,
+  bonusAwardDocId,
   computeIssueRewardState,
   diffIssueRewardStates,
   isValidIntensityLevel,
@@ -36,6 +39,7 @@ import {
   normalizeStudentId,
   resolveLoginIdentifierToEmail,
   studentIdToAuthEmail,
+  type AiReviewSummary,
   type ApprovedReporterEntry,
   type FacilityIssue,
   type FacilityReport,
@@ -335,6 +339,8 @@ export async function submitFacilityReport(
       mediaType: isVideo ? "video" : "image",
       mediaFileName: input.file.name,
       status: "pending",
+      approvalSource: null,
+      aiReview: null,
       urgentFlag: false,
       issueId: null,
       issueTitle: null,
@@ -349,6 +355,60 @@ export async function submitFacilityReport(
     await deleteBlobMedia(mediaUrl, idToken).catch(() => {});
     throw err;
   }
+}
+
+export interface AiReviewCallResult {
+  outcome: "auto_approved" | "needs_admin" | "already_approved" | "skipped" | "deleted";
+  verdict?: "valid" | "invalid" | "uncertain";
+  confidence?: number;
+  issueTitle?: string;
+  intensityLevel?: IntensityLevel;
+  reason?: string;
+}
+
+export async function triggerAiReview(reportId: string): Promise<AiReviewCallResult> {
+  const { auth } = requireServices();
+  const user = auth.currentUser;
+  if (!user) {
+    return { outcome: "skipped", reason: "Not signed in." };
+  }
+
+  const idToken = await user.getIdToken();
+  const response = await fetch("/api/ai/review", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ reportId }),
+  });
+
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => ({}))) as { error?: string };
+    return {
+      outcome: "needs_admin",
+      reason: payload.error || "AI review unavailable; queued for human admin.",
+    };
+  }
+
+  return (await response.json()) as AiReviewCallResult;
+}
+
+function parseAiReview(value: unknown): AiReviewSummary | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const lvl = Number(raw.suggestedIntensityLevel);
+  return {
+    verdict:
+      raw.verdict === "valid" || raw.verdict === "invalid" ? raw.verdict : "uncertain",
+    confidence: typeof raw.confidence === "number" ? raw.confidence : 0,
+    suggestedIntensityLevel: isValidIntensityLevel(lvl) ? lvl : 2,
+    suggestedIssueTitle: String(raw.suggestedIssueTitle ?? ""),
+    matchedIssueId: typeof raw.matchedIssueId === "string" ? raw.matchedIssueId : null,
+    reason: String(raw.reason ?? ""),
+    model: String(raw.model ?? "gemini-2.5-flash"),
+    reviewedAtMs: timestampToMs(raw.reviewedAtMs, 0),
+  };
 }
 
 function parseReportDoc(id: string, data: Record<string, unknown>): FacilityReport {
@@ -373,6 +433,13 @@ function parseReportDoc(id: string, data: Record<string, unknown>): FacilityRepo
     mediaType: data.mediaType === "video" ? "video" : "image",
     mediaFileName: String(data.mediaFileName ?? "evidence"),
     status: data.status === "approved" ? "approved" : "pending",
+    approvalSource:
+      data.approvalSource === "ai"
+        ? "ai"
+        : data.approvalSource === "admin"
+          ? "admin"
+          : null,
+    aiReview: parseAiReview(data.aiReview),
     urgentFlag: Boolean(data.urgentFlag),
     issueId: typeof data.issueId === "string" ? data.issueId : null,
     issueTitle: typeof data.issueTitle === "string" ? data.issueTitle : null,
@@ -436,7 +503,7 @@ function parseNoticeDoc(id: string, data: Record<string, unknown>): StudentNotic
   return {
     id,
     studentUid: String(data.studentUid ?? ""),
-    type: "rejected",
+    type: data.type === "revoked" ? "revoked" : "rejected",
     locationLabel: String(data.locationLabel ?? "Campus location"),
     observedAtIso: String(data.observedAtIso ?? ""),
     submittedAtMs: timestampToMs(data.submittedAtMs, 0),
@@ -749,6 +816,7 @@ export async function approveReportTransaction(
     // 1. Update report status
     tx.update(reportRef, {
       status: "approved",
+      approvalSource: "admin",
       issueId: issueRef.id,
       issueTitle,
       intensityLevel: effectiveIntensity,
@@ -860,7 +928,7 @@ export async function rejectReportAndCleanup(input: {
 
   const report = parseReportDoc(snap.id, snap.data() as Record<string, unknown>);
   if (report.status === "approved") {
-    throw new Error("Approved reports cannot be rejected.");
+    throw new Error("Approved reports cannot be rejected. Use Revoke Points instead.");
   }
 
   // Delete uploaded media from Vercel Blob first
@@ -886,6 +954,244 @@ export async function rejectReportAndCleanup(input: {
       "Marked invalid during review. No points were awarded.",
   });
   await batch.commit();
+}
+
+export interface RevokeReportResult {
+  revokedStudentName: string;
+  pointsRevoked: number;
+  bonusTransferredTo: string | null;
+  bonusRemoved: boolean;
+  issueDeleted: boolean;
+}
+
+/**
+ * Atomically revokes points from an approved report (AI or human) found invalid:
+ * - Reconciles baseline & first-reporter bonus across all remaining reporters on the issue
+ * - Transfers the bonus to the next earliest valid student if >= 2 remain, or removes it if < 2 remain
+ * - Deletes the invalid report, removes empty issues, records a "Points revoked (0 pts)" notice,
+ *   and deletes uploaded media from Vercel Blob.
+ */
+export async function revokeApprovedReportAndCleanup(input: {
+  reportId: string;
+  adminUid: string;
+  reason?: string;
+}): Promise<RevokeReportResult> {
+  const { auth, db } = requireServices();
+  const reportRef = doc(db, "reports", input.reportId);
+  const initialSnap = await getDoc(reportRef);
+
+  if (!initialSnap.exists()) {
+    throw new Error("This report has already been removed.");
+  }
+
+  const initialReport = parseReportDoc(
+    initialSnap.id,
+    initialSnap.data() as Record<string, unknown>,
+  );
+  if (initialReport.status !== "approved" || !initialReport.issueId) {
+    throw new Error("Only approved reports can have points revoked.");
+  }
+
+  // Check if the same student has another approved report on this same issue
+  const siblingReportsSnap = await getDocs(
+    query(collection(db, "reports"), where("issueId", "==", initialReport.issueId)),
+  );
+  const otherApprovedBySameStudent = siblingReportsSnap.docs
+    .filter((d) => d.id !== input.reportId)
+    .map((d) => parseReportDoc(d.id, d.data() as Record<string, unknown>))
+    .filter((r) => r.status === "approved" && r.studentUid === initialReport.studentUid)
+    .sort((a, b) => a.submittedAtMs - b.submittedAtMs);
+
+  const fallbackSameStudentReport = otherApprovedBySameStudent[0] ?? null;
+
+  const txResult = await runTransaction(db, async (tx) => {
+    const repSnap = await tx.get(reportRef);
+    if (!repSnap.exists()) {
+      throw new Error("This report was already removed.");
+    }
+    const report = parseReportDoc(repSnap.id, repSnap.data() as Record<string, unknown>);
+    if (report.status !== "approved" || !report.issueId) {
+      throw new Error("Report is no longer approved.");
+    }
+
+    const issueRef = doc(db, "issues", report.issueId);
+    const issueSnap = await tx.get(issueRef);
+    const existingIssue = issueSnap.exists()
+      ? parseIssueDoc(issueSnap.id, issueSnap.data() as Record<string, unknown>)
+      : null;
+
+    const prevReporters: Record<string, ApprovedReporterEntry> = existingIssue
+      ? { ...existingIssue.approvedReporters }
+      : {};
+
+    const prevContributions: ApprovedReportContribution[] = Object.values(
+      prevReporters,
+    ).map((entry) => ({
+      reportId: entry.reportId,
+      studentUid: entry.studentUid,
+      submittedAtMs: entry.submittedAtMs,
+    }));
+
+    const intensityLevel =
+      existingIssue?.intensityLevel ?? report.intensityLevel ?? 1;
+
+    const previousState =
+      prevContributions.length > 0
+        ? computeIssueRewardState(report.issueId, intensityLevel, prevContributions)
+        : null;
+
+    // Rebuild approvedReporters without the revoked report
+    const nextReporters: Record<string, ApprovedReporterEntry> = { ...prevReporters };
+    if (fallbackSameStudentReport) {
+      nextReporters[report.studentUid] = {
+        reportId: fallbackSameStudentReport.id,
+        studentUid: fallbackSameStudentReport.studentUid,
+        studentName: fallbackSameStudentReport.studentName,
+        studentId: fallbackSameStudentReport.studentId,
+        submittedAtMs: fallbackSameStudentReport.submittedAtMs,
+      };
+    } else {
+      delete nextReporters[report.studentUid];
+    }
+
+    const nextContributions: ApprovedReportContribution[] = Object.values(
+      nextReporters,
+    ).map((entry) => ({
+      reportId: entry.reportId,
+      studentUid: entry.studentUid,
+      submittedAtMs: entry.submittedAtMs,
+    }));
+
+    const nextState = computeIssueRewardState(
+      report.issueId,
+      intensityLevel,
+      nextContributions,
+    );
+    const deltas = diffIssueRewardStates(previousState, nextState);
+
+    // Pre-read all affected student user docs before any writes
+    const userSnaps = new Map<string, Record<string, unknown>>();
+    for (const delta of deltas) {
+      const uSnap = await tx.get(doc(db, "users", delta.studentUid));
+      if (uSnap.exists()) {
+        userSnaps.set(delta.studentUid, uSnap.data() as Record<string, unknown>);
+      }
+    }
+
+    // 1. Delete invalid report & write revoked notice
+    tx.delete(reportRef);
+    tx.set(doc(db, "studentNotices", report.id), {
+      studentUid: report.studentUid,
+      type: "revoked",
+      locationLabel: report.locationLabel,
+      observedAtIso: report.observedAtIso,
+      submittedAtMs: report.submittedAtMs,
+      rejectedAt: serverTimestamp(),
+      rejectedAtMs: Date.now(),
+      rejectedBy: input.adminUid,
+      pointsAwarded: 0,
+      reason:
+        input.reason?.trim() ||
+        "Points revoked after admin verification found this report invalid.",
+    });
+
+    // 2. Delete or update baseline award for the revoked student
+    const revokedStudentBaselineRef = doc(
+      db,
+      "pointAwards",
+      baselineAwardDocId(report.issueId, report.studentUid),
+    );
+    if (!nextState.baselineAwards[report.studentUid]) {
+      tx.delete(revokedStudentBaselineRef);
+    } else {
+      tx.set(revokedStudentBaselineRef, {
+        ...nextState.baselineAwards[report.studentUid],
+        issueTitle: existingIssue?.title ?? report.issueTitle ?? report.locationLabel,
+        locationLabel: existingIssue?.locationLabel ?? report.locationLabel,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // 3. Transfer or delete the single first-reporter bonus award
+    const bonusRef = doc(db, "pointAwards", bonusAwardDocId(report.issueId));
+    const nextBonusEntry = nextState.bonusAward
+      ? nextReporters[nextState.bonusAward.studentUid]
+      : null;
+
+    if (nextState.bonusAward) {
+      tx.set(bonusRef, {
+        ...nextState.bonusAward,
+        issueTitle: existingIssue?.title ?? report.issueTitle ?? report.locationLabel,
+        locationLabel: existingIssue?.locationLabel ?? report.locationLabel,
+        updatedAt: serverTimestamp(),
+      });
+    } else if (previousState?.bonusAward) {
+      tx.delete(bonusRef);
+    }
+
+    // 4. Update or delete issue if 0 valid reporters remain
+    const issueDeleted = nextState.distinctStudentCount === 0;
+    if (existingIssue) {
+      if (issueDeleted) {
+        tx.delete(issueRef);
+      } else {
+        tx.update(issueRef, {
+          approvedReporters: nextReporters,
+          distinctStudentCount: nextState.distinctStudentCount,
+          bonusWinnerUid: nextState.bonusAward?.studentUid ?? null,
+          bonusWinnerName: nextBonusEntry?.studentName ?? null,
+          bonusAmount: nextState.bonusAward?.points ?? 0,
+          issueTotalPoints: nextState.issueTotalPoints,
+          updatedAt: serverTimestamp(),
+          updatedAtMs: Date.now(),
+        });
+      }
+    }
+
+    // 5. Apply exact balance deltas to all affected users
+    for (const delta of deltas) {
+      const existingUser = userSnaps.get(delta.studentUid);
+      if (!existingUser) continue;
+
+      const currentBaseline =
+        typeof existingUser.baselinePoints === "number" ? existingUser.baselinePoints : 0;
+      const currentBonus =
+        typeof existingUser.bonusPoints === "number" ? existingUser.bonusPoints : 0;
+
+      const nextBaseline = Math.max(0, currentBaseline + delta.baselineDelta);
+      const nextBonus = Math.max(0, currentBonus + delta.bonusDelta);
+      const nextTotal = nextBaseline + nextBonus;
+
+      tx.update(doc(db, "users", delta.studentUid), {
+        baselinePoints: nextBaseline,
+        bonusPoints: nextBonus,
+        totalPoints: nextTotal,
+      });
+    }
+
+    const revokedDelta = deltas.find((d) => d.studentUid === report.studentUid);
+    const prevBonusUid = previousState?.bonusAward?.studentUid ?? null;
+    const nextBonusUid = nextState.bonusAward?.studentUid ?? null;
+
+    return {
+      revokedStudentName: report.studentName,
+      pointsRevoked: Math.abs(revokedDelta?.totalDelta ?? 0),
+      bonusTransferredTo:
+        nextBonusUid && nextBonusUid !== prevBonusUid
+          ? (nextBonusEntry?.studentName ?? nextBonusUid)
+          : null,
+      bonusRemoved: Boolean(prevBonusUid && !nextBonusUid),
+      issueDeleted,
+    };
+  });
+
+  // Delete uploaded media from Vercel Blob after Firestore commit
+  if (initialReport.mediaUrl && auth.currentUser) {
+    const idToken = await auth.currentUser.getIdToken();
+    await deleteBlobMedia(initialReport.mediaUrl, idToken).catch(() => {});
+  }
+
+  return txResult;
 }
 
 export async function toggleReportUrgentFlag(

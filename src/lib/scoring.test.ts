@@ -129,4 +129,50 @@ describe("CCS-SUMMIT intensity rubric and reward rules", () => {
     });
     assert.equal(state.issueTotalPoints, 10);
   });
+
+  it("revokes baseline and transfers or removes the first-reporter bonus accurately", () => {
+    const ana: ApprovedReportContribution = {
+      reportId: "rep-ana",
+      studentUid: "ana",
+      submittedAtMs: 1_000,
+    };
+    const ben: ApprovedReportContribution = {
+      reportId: "rep-ben",
+      studentUid: "ben",
+      submittedAtMs: 2_000,
+    };
+    const cam: ApprovedReportContribution = {
+      reportId: "rep-cam",
+      studentUid: "cam",
+      submittedAtMs: 3_000,
+    };
+
+    const ledger: Record<string, StudentBalanceBreakdown> = {};
+
+    // Start with Ana (24), Ben (20), Cam (20) on Blackboard Level (total 64)
+    applyDeltas(ledger, [], [ana, ben, cam]);
+    assert.deepEqual(ledger.ana, { baselinePoints: 20, bonusPoints: 4, totalPoints: 24 });
+    assert.deepEqual(ledger.ben, { baselinePoints: 20, bonusPoints: 0, totalPoints: 20 });
+    assert.deepEqual(ledger.cam, { baselinePoints: 20, bonusPoints: 0, totalPoints: 20 });
+
+    // Admin revokes Ana -> Ana drops to 0, bonus transfers to Ben (Ben=24, Cam=20, total=44)
+    const afterRevokeAna = applyDeltas(ledger, [ana, ben, cam], [ben, cam]);
+    assert.deepEqual(ledger.ana, { baselinePoints: 0, bonusPoints: 0, totalPoints: 0 });
+    assert.deepEqual(ledger.ben, { baselinePoints: 20, bonusPoints: 4, totalPoints: 24 });
+    assert.deepEqual(ledger.cam, { baselinePoints: 20, bonusPoints: 0, totalPoints: 20 });
+    assert.equal(afterRevokeAna.nextState.bonusAward?.studentUid, "ben");
+    assert.equal(afterRevokeAna.nextState.issueTotalPoints, 44);
+
+    // Admin revokes Cam -> Cam drops to 0, only 1 reporter left so Ben's bonus is removed (Ben=20)
+    const afterRevokeCam = applyDeltas(ledger, [ben, cam], [ben]);
+    assert.deepEqual(ledger.cam, { baselinePoints: 0, bonusPoints: 0, totalPoints: 0 });
+    assert.deepEqual(ledger.ben, { baselinePoints: 20, bonusPoints: 0, totalPoints: 20 });
+    assert.equal(afterRevokeCam.nextState.bonusAward, null);
+    assert.equal(afterRevokeCam.nextState.issueTotalPoints, 20);
+
+    // Admin revokes Ben -> all points revoked (0)
+    const afterRevokeBen = applyDeltas(ledger, [ben], []);
+    assert.deepEqual(ledger.ben, { baselinePoints: 0, bonusPoints: 0, totalPoints: 0 });
+    assert.equal(afterRevokeBen.nextState.issueTotalPoints, 0);
+  });
 });

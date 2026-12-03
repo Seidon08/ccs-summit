@@ -21,6 +21,7 @@ import {
   subscribeStudentAwards,
   subscribeStudentNotices,
   subscribeStudentReports,
+  triggerAiReview,
 } from "@/lib/repository";
 import { getIntensityDefinition } from "@/lib/scoring";
 import type {
@@ -71,6 +72,7 @@ export function StudentPortal() {
   const [justSubmittedReportId, setJustSubmittedReportId] = useState<string | null>(null);
   const [selectedReportId, setSelectedReportId] = useState<string | null>(null);
   const [draftLoadedForUid, setDraftLoadedForUid] = useState<string | null>(null);
+  const [aiReviewMessage, setAiReviewMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -358,6 +360,26 @@ export function StudentPortal() {
       setComposerOpen(false);
       setJustSubmittedReportId(reportId);
       setSelectedReportId(reportId);
+
+      // Run AI auto-review in the background without blocking report confirmation
+      setAiReviewMessage("AI reviewer is inspecting your photo/video evidence...");
+      triggerAiReview(reportId)
+        .then((res) => {
+          if (res.outcome === "auto_approved") {
+            setAiReviewMessage(
+              `AI auto-approved your report ("${res.issueTitle ?? "Facility issue"}") — points have been added! Admins can still verify or revoke if needed.`,
+            );
+          } else if (res.outcome === "needs_admin") {
+            setAiReviewMessage(
+              "Saved! AI flagged this report for a campus admin to double-check in the review queue.",
+            );
+          } else {
+            setAiReviewMessage(null);
+          }
+        })
+        .catch(() => {
+          setAiReviewMessage(null);
+        });
     } catch (err) {
       // Preserve every draft field and selected file so student can retry immediately
       setSubmitError(
@@ -808,6 +830,12 @@ export function StudentPortal() {
               )}
             </div>
 
+            {aiReviewMessage && (
+              <div className="alert alert-ai" role="status">
+                {aiReviewMessage}
+              </div>
+            )}
+
             {dataError && (
               <div className="alert alert-error" role="alert">
                 {dataError}
@@ -835,13 +863,13 @@ export function StudentPortal() {
                 </div>
               </div>
               <p className="field-hint">
-                Points are recorded when an admin validates your report. When 2+ distinct
-                students report the same issue, the earliest valid submission earns a 20%
-                first-reporter bonus.
+                High-confidence valid reports can be auto-approved by AI and audited by campus
+                admins. When 2+ distinct students report the same issue, the earliest valid
+                submission earns a 20% first-reporter bonus.
               </p>
             </section>
 
-            {/* Recent Reports & Rejection Notices */}
+            {/* Recent Reports & Rejection / Revocation Notices */}
             <section className="card history-card" aria-labelledby="recent-reports-heading">
               <div className="card-head">
                 <h2 id="recent-reports-heading" className="pixel-title sub-heading">
@@ -882,13 +910,19 @@ export function StudentPortal() {
                         >
                           <div className="report-item__top">
                             <span className="report-location">{report.locationLabel}</span>
-                            <span
-                              className={`status-pill status-pill--${report.status}`}
-                            >
-                              {report.status === "approved"
-                                ? "Approved"
-                                : "Pending review"}
-                            </span>
+                            <div className="pill-group">
+                              {report.status === "approved" &&
+                                report.approvalSource === "ai" && (
+                                  <span className="ai-badge">AI Auto-Approved</span>
+                                )}
+                              <span
+                                className={`status-pill status-pill--${report.status}`}
+                              >
+                                {report.status === "approved"
+                                  ? "Approved"
+                                  : "Pending review"}
+                              </span>
+                            </div>
                           </div>
 
                           <p className="report-desc">{report.description}</p>
@@ -925,7 +959,9 @@ export function StudentPortal() {
                       <div className="report-item__top">
                         <span className="report-location">{notice.locationLabel}</span>
                         <span className="status-pill status-pill--rejected">
-                          Not approved (0 pts)
+                          {notice.type === "revoked"
+                            ? "Points revoked (0 pts)"
+                            : "Not approved (0 pts)"}
                         </span>
                       </div>
                       <p className="report-desc">{notice.reason}</p>

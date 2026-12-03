@@ -1196,3 +1196,60 @@ button:disabled {
 .notice-card {
   align-items: flex-start;
 }
+
+.pill-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.ai-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(124, 196, 216, 0.18);
+  color: #a9e7f7;
+  border: 1px solid rgba(124, 196, 216, 0.45);
+}
+
+.alert-ai {
+  background: rgba(124, 196, 216, 0.14);
+  border: 1px solid rgba(124, 196, 216, 0.45);
+  color: #dff6fd;
+}
+
+.ai-banner {
+  font-size: 0.82rem;
+  line-height: 1.45;
+  padding: 0.52rem 0.7rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--navy-border-strong);
+  background: var(--navy-input);
+  color: var(--cream-soft);
+}
+
+.ai-banner--invalid {
+  background: var(--danger-bg);
+  border-color: rgba(245, 125, 125, 0.45);
+  color: #ffd8d8;
+}
+
+.ai-banner--uncertain {
+  background: var(--amber-dim);
+  border-color: rgba(255, 200, 87, 0.45);
+  color: var(--cream);
+}
+
+.ai-banner--valid {
+  background: rgba(124, 196, 216, 0.1);
+  border-color: rgba(124, 196, 216, 0.32);
+  color: #d7f1fa;
+}
+
+.revoke-box {
+  margin-top: 0.35rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--navy-border);
+}

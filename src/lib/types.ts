@@ -18,6 +18,19 @@ export interface UserProfile {
 
 export type ReportStatus = "pending" | "approved";
 
+export type ApprovalSource = "ai" | "admin";
+
+export interface AiReviewSummary {
+  verdict: "valid" | "invalid" | "uncertain";
+  confidence: number;
+  suggestedIntensityLevel: IntensityLevel;
+  suggestedIssueTitle: string;
+  matchedIssueId: string | null;
+  reason: string;
+  model: string;
+  reviewedAtMs: number;
+}
+
 export interface FacilityReport {
   id: string;
   studentUid: string;
@@ -40,6 +53,8 @@ export interface FacilityReport {
   mediaType: "image" | "video";
   mediaFileName: string;
   status: ReportStatus;
+  approvalSource: ApprovalSource | null;
+  aiReview: AiReviewSummary | null;
   urgentFlag: boolean;
   issueId: string | null;
   issueTitle: string | null;
@@ -94,7 +109,7 @@ export interface PointAwardDoc {
 export interface StudentNotice {
   id: string;
   studentUid: string;
-  type: "rejected";
+  type: "rejected" | "revoked";
   locationLabel: string;
   observedAtIso: string;
   submittedAtMs: number;
